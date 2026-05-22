@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a0a0c">
+  <title>场记单 · {{ title }}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    {{ theme_css }}
+    @media print {
+      .letterbox, .film-grain, .page-bg, .preview-back { display: none; }
+      .site-header { position: static; }
+    }
+  </style>
+</head>
+<body>
+  <div class="letterbox letterbox-top" aria-hidden="true"></div>
+  <div class="letterbox letterbox-bottom" aria-hidden="true"></div>
+  <div class="page-bg" aria-hidden="true"></div>
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand" href="/" aria-label="返回 STB Adapter">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h16l-2 14H6L4 7z"/>
+            <path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/>
+            <line x1="4" y1="11" x2="20" y2="11"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">STB Adapter</span>
+          <span class="brand-tag">Storyboard · 胶片分镜填充</span>
+        </span>
+      </a>
+      <span class="header-badge">LOCAL · OFFLINE</span>
+    </div>
+  </header>
+
+  <div class="shell-preview-standalone">
+    <p class="preview-back"><a href="/">← 返回工作台</a>{% if job_id %} · <span class="preview-job-id">JOB {{ job_id }}</span>{% endif %}</p>
+
+    <main class="main">
+      <section id="previewPanel" class="panel">
+        <div class="panel-head">
+          <p class="panel-eyebrow">DAILIES</p>
+          <h2>场记单 · 模版预览</h2>
+          <p class="panel-lead">逐页核对画稿与镜头描述，确认无误后导出 Keynote / PPTX。</p>
+          {% if header and (header.client or header.title or header.spot or header.date) %}
+          <dl class="preview-header-meta">
+            {% if header.client %}<div><dt>Client</dt><dd>{{ header.client }}</dd></div>{% endif %}
+            {% if header.title %}<div><dt>Title</dt><dd>{{ header.title }}</dd></div>{% endif %}
+            {% if header.spot %}<div><dt>Spot</dt><dd>{{ header.spot }}</dd></div>{% endif %}
+            {% if header.date %}<div><dt>Date</dt><dd>{{ header.date }}</dd></div>{% endif %}
+          </dl>
+          {% endif %}
+        </div>
+
+        <div class="preview-grid">
+          {% for p in page_previews %}
+          <div class="preview-card film-frame">
+            <div class="preview-label">
+              <span class="preview-label-page">{{ p.page }}</span>
+              {% if p.shots %}<span class="preview-label-sep"> · </span><span class="preview-label-shots">{{ p.shots }}</span>{% endif %}
+            </div>
+            <img src="{{ p.src }}" alt="{{ p.page }}{% if p.shots %} · {{ p.shots }}{% endif %}" loading="lazy">
+          </div>
+          {% else %}
+          <p class="hint">暂无模版页预览图。</p>
+          {% endfor %}
+        </div>
+      </section>
+
+      <footer class="footer">
+        <p>本地离线处理 · 与 STB Adapter 工作台同款场记预览</p>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

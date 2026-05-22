@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+output/
+cache/
+samples/_cache/
+*.egg-info/
+.pytest_cache/
+.cursor/
+
+# 本地工程数据（体积大或为项目素材，勿提交）
+*.key
+*.pages
+STB pics/
+*.scpt

@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import shutil
+import uuid
+from pathlib import Path
+from typing import List, Optional
+
+import traceback
+
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from backend.folder_picker import pick_folder_mac
+from backend.job_store import job_dir
+from backend.models import StoryboardHeader
+from backend.pipeline import reject_job, run_confirm_export
+from backend.preview_worker import get_progress, start_preview_task
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = PROJECT_ROOT / "frontend"
+OUTPUT_ROOT = PROJECT_ROOT / "output"
+
+app = FastAPI(title="STB Adapter", version="1.1.0")
+
+OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+def _json_error(message: str, status_code: int = 500, warnings: list | None = None):
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "ok": False,
+            "error": message,
+            "warnings": warnings or [],
+        },
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return _json_error(str(exc.detail), exc.status_code)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    detail = exc.errors()
+    msg = detail[0].get("msg", "请求参数无效") if detail else "请求参数无效"
+    return _json_error(f"请求参数无效: {msg}", 422)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    traceback.print_exc()
+    return _json_error(f"服务器内部错误: {exc}", 500)
+
+
+app.mount("/output", StaticFiles(directory=str(OUTPUT_ROOT)), name="output")
+
+
+@app.get("/")
+async def index():
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/styles.css")
+async def styles():
+    return FileResponse(FRONTEND_DIR / "styles.css", media_type="text/css")
+
+
+@app.get("/app.js")
+async def app_js():
+    return FileResponse(FRONTEND_DIR / "app.js", media_type="application/javascript")
+
+
+async def _save_uploads_to_job(
+    job_id: str,
+    artwork_path: str,
+    template: UploadFile,
+    description: UploadFile,
+    artwork_files: list[UploadFile],
+) -> tuple[Path, Path, Path, Path | None]:
+    """保存到 output/{job_id}/incoming，返回 (art_dir, tpl_path, desc_path, uploaded_art_dir)。"""
+    incoming = job_dir(job_id) / "incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+
+    tpl_suffix = Path(template.filename or "template").suffix.lower()
+    if tpl_suffix not in (".key", ".pptx"):
+        raise ValueError("模版仅支持 .key 或 .pptx")
+
+    desc_suffix = Path(description.filename or "desc").suffix.lower()
+    if desc_suffix not in (".txt", ".docx", ".pages"):
+        raise ValueError("描述文件仅支持 .txt、.docx、.pages")
+
+    tpl_path = incoming / f"template{tpl_suffix}"
+    desc_path = incoming / f"description{desc_suffix}"
+
+    with open(tpl_path, "wb") as f:
+        shutil.copyfileobj(template.file, f)
+    with open(desc_path, "wb") as f:
+        shutil.copyfileobj(description.file, f)
+
+    uploaded_art_dir: Path | None = None
+    if artwork_path.strip():
+        art_dir = Path(artwork_path.strip()).expanduser()
+        if not art_dir.is_dir():
+            raise ValueError(f"画稿文件夹不存在: {art_dir}")
+    elif artwork_files:
+        uploaded_art_dir = incoming / "artwork"
+        uploaded_art_dir.mkdir()
+        for uf in artwork_files:
+            if not uf.filename:
+                continue
+            dest = uploaded_art_dir / Path(uf.filename).name
+            with open(dest, "wb") as f:
+                shutil.copyfileobj(uf.file, f)
+        art_dir = uploaded_art_dir
+    else:
+        raise ValueError("请填写画稿文件夹路径，或上传画稿文件夹")
+
+    return art_dir, tpl_path, desc_path, uploaded_art_dir
+
+
+@app.post("/api/preview")
+async def preview(
+    artwork_path: str = Form(""),
+    template: UploadFile = File(...),
+    description: UploadFile = File(...),
+    artwork_files: Optional[List[UploadFile]] = File(None),
+    header_client: str = Form(""),
+    header_title: str = Form(""),
+    header_spot: str = Form(""),
+    header_date: str = Form(""),
+):
+    """立即返回 job_id，后台处理；前端轮询 /api/preview/{job_id}/status。"""
+    uploads = artwork_files or []
+    try:
+        job_id = uuid.uuid4().hex[:12]
+        art_dir, tpl_path, desc_path, uploaded_art_dir = await _save_uploads_to_job(
+            job_id,
+            artwork_path,
+            template,
+            description,
+            uploads,
+        )
+        header = StoryboardHeader.from_form(
+            client=header_client,
+            title=header_title,
+            spot=header_spot,
+            date=header_date,
+        )
+        start_preview_task(
+            job_id=job_id,
+            artwork_dir=art_dir,
+            template_path=tpl_path,
+            description_path=desc_path,
+            uploaded_artwork_dir=uploaded_art_dir,
+            header=header,
+        )
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "status": "processing",
+            "message": "任务已开始，请稍候…",
+        }
+    except ValueError as e:
+        return JSONResponse(
+            content={"ok": False, "error": str(e), "warnings": []},
+        )
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(
+            content={"ok": False, "error": str(e), "warnings": []},
+        )
+
+
+@app.get("/api/preview/{job_id}/status")
+async def preview_status(job_id: str):
+    prog = get_progress(job_id)
+    if prog is None:
+        return JSONResponse(
+            status_code=404,
+            content={"ok": False, "error": "任务不存在或尚未开始", "job_id": job_id},
+        )
+    return prog
+
+
+@app.post("/api/process")
+async def process_alias(
+    artwork_path: str = Form(""),
+    template: UploadFile = File(...),
+    description: UploadFile = File(...),
+    style_url: str = Form(""),
+    artwork_files: Optional[List[UploadFile]] = File(None),
+    header_client: str = Form(""),
+    header_title: str = Form(""),
+    header_spot: str = Form(""),
+    header_date: str = Form(""),
+):
+    """兼容旧前端：等同于 /api/preview（忽略 style_url）。"""
+    return await preview(
+        artwork_path=artwork_path,
+        template=template,
+        description=description,
+        artwork_files=artwork_files,
+        header_client=header_client,
+        header_title=header_title,
+        header_spot=header_spot,
+        header_date=header_date,
+    )
+
+
+class ConfirmBody(BaseModel):
+    job_id: str
+    output_name: str = "分镜"
+    output_dir: str = ""
+
+
+class RejectBody(BaseModel):
+    job_id: str
+
+
+class PickFolderBody(BaseModel):
+    default_path: str = ""
+
+
+@app.post("/api/pick-folder")
+async def pick_folder(body: PickFolderBody = PickFolderBody()):
+    """打开 macOS 系统文件夹选择对话框，返回 POSIX 路径。"""
+    default = (body.default_path or "").strip()
+    path, cancelled, warnings = pick_folder_mac(
+        prompt="请选择导出文件夹",
+        default_path=default or None,
+    )
+    if cancelled:
+        return {"ok": False, "cancelled": True, "path": "", "warnings": warnings}
+    if not path:
+        return {
+            "ok": False,
+            "cancelled": False,
+            "path": "",
+            "error": warnings[0] if warnings else "未选择文件夹",
+            "warnings": warnings,
+        }
+    return {"ok": True, "path": path, "warnings": warnings}
+
+
+@app.post("/api/confirm")
+async def confirm(body: ConfirmBody):
+    try:
+        result = run_confirm_export(
+            body.job_id, body.output_name, body.output_dir
+        )
+        ok = bool(result.export_filename)
+        return {
+            "ok": ok,
+            "job_id": result.job_id,
+            "export_filename": result.export_filename,
+            "export_path": result.export_path,
+            "warnings": result.warnings,
+            "error": None if ok else (result.warnings[0] if result.warnings else "导出失败"),
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e), "warnings": []}
+
+
+@app.post("/api/reject")
+async def reject(body: RejectBody):
+    deleted = reject_job(body.job_id)
+    return {"ok": deleted, "job_id": body.job_id}
+
+
+@app.get("/api/health")
+async def health():
+    return {"status": "ok"}
