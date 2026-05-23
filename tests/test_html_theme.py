@@ -1,4 +1,8 @@
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from backend.export.html_export import export_storyboard_html
 from backend.models import Shot, StoryboardHeader

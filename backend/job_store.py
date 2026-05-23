@@ -4,9 +4,7 @@ import json
 from pathlib import Path
 
 from backend.models import JobMeta
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_ROOT = PROJECT_ROOT / "output"
+from backend.paths import OUTPUT_ROOT
 
 META_FILENAME = "job_meta.json"
 

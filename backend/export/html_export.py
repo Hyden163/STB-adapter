@@ -6,9 +6,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from backend.models import Shot, StoryboardHeader
 from backend.parsers.grid_layout import page_preview_label_parts
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE_DIR = PROJECT_ROOT / "templates"
+from backend.paths import TEMPLATE_DIR
 
 
 def export_storyboard_html(

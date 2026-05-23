@@ -8,6 +8,12 @@ samples/_cache/
 *.egg-info/
 .pytest_cache/
 .cursor/
+build/
+dist/
+macos/logs/
+macos/AppIcon.iconset/
+macos/.AppIcon-square.png
+macos/AppIcon-1024-backup-opaque.png
 
 # 本地工程数据（体积大或为项目素材，勿提交）
 *.key

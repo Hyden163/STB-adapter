@@ -1,0 +1,7 @@
+# macOS 菜单栏启动器与 .app 打包（仅 macOS）
+# Python 3.9 请使用 10.3.x 预编译 wheel，避免拉取已撤回的 pyobjc-core 12.x 源码包
+pyobjc-core==10.3.2; sys_platform == "darwin"
+pyobjc-framework-Cocoa==10.3.2; sys_platform == "darwin"
+rumps==0.4.0; sys_platform == "darwin"
+# 可选：py2app 仅用于实验性打包，日常请用 macos/make_app_bundle.sh
+# py2app>=0.28.0,<0.29; sys_platform == "darwin"

@@ -17,16 +17,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.folder_picker import pick_folder_mac
 from backend.job_store import job_dir
 from backend.models import StoryboardHeader
+from backend.onboarding import mark_onboarding_complete, onboarding_status
+from backend.paths import FRONTEND_DIR, OUTPUT_ROOT, ensure_writable_dirs
 from backend.pipeline import reject_job, run_confirm_export
 from backend.preview_worker import get_progress, start_preview_task
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-FRONTEND_DIR = PROJECT_ROOT / "frontend"
-OUTPUT_ROOT = PROJECT_ROOT / "output"
-
 app = FastAPI(title="STB Adapter", version="1.1.0")
 
-OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+ensure_writable_dirs()
 
 
 def _json_error(message: str, status_code: int = 500, warnings: list | None = None):
@@ -64,6 +62,22 @@ app.mount("/output", StaticFiles(directory=str(OUTPUT_ROOT)), name="output")
 @app.get("/")
 async def index():
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/welcome")
+async def welcome():
+    return FileResponse(FRONTEND_DIR / "welcome.html")
+
+
+@app.get("/api/onboarding")
+async def get_onboarding():
+    return onboarding_status()
+
+
+@app.post("/api/onboarding/complete")
+async def complete_onboarding():
+    mark_onboarding_complete()
+    return onboarding_status()
 
 
 @app.get("/styles.css")

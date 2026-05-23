@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>分镜适配 · 首次使用说明</title>
+  <link rel="stylesheet" href="/styles.css?v=20260523-2">
+  <style>
+    .welcome-wrap {
+      max-width: 42rem;
+      margin: 2rem auto 4rem;
+      padding: 0 1.25rem;
+    }
+    .welcome-wrap h1 {
+      font-family: var(--font-display);
+      font-size: 1.5rem;
+      margin: 0 0 0.5rem;
+      color: var(--text);
+    }
+    .welcome-lead {
+      color: var(--text-muted);
+      margin: 0 0 1.5rem;
+      font-size: 0.95rem;
+    }
+    .welcome-step {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1rem 1.15rem;
+      margin-bottom: 0.85rem;
+    }
+    .welcome-step h2 {
+      font-size: 0.95rem;
+      margin: 0 0 0.5rem;
+      color: var(--accent);
+    }
+    .welcome-step p {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+    .welcome-step strong {
+      color: var(--text);
+    }
+    .welcome-actions {
+      margin-top: 1.5rem;
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+    .welcome-actions .btn {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="letterbox letterbox-top" aria-hidden="true"></div>
+  <div class="letterbox letterbox-bottom" aria-hidden="true"></div>
+  <div class="page-bg" aria-hidden="true"></div>
+  <div class="film-grain" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="site-header-inner">
+      <span class="brand-name">STB Adapter</span>
+      <span class="header-badge">首次使用</span>
+    </div>
+  </header>
+
+  <main class="welcome-wrap">
+    <h1>分镜适配 · 使用前准备</h1>
+    <p class="welcome-lead">完成以下设置后，即可用 Keynote 模版自动填充画稿与分镜描述。</p>
+
+    <article class="welcome-step">
+      <h2>1. Keynote 自动化权限</h2>
+      <p>
+        打开 <strong>系统设置 → 隐私与安全性 → 自动化</strong>，
+        允许 <strong>分镜适配</strong>（开发调试时可能显示为 <strong>Python</strong>）控制 <strong>Keynote</strong>。
+      </p>
+    </article>
+
+    <article class="welcome-step">
+      <h2>2. 模版媒体占位符</h2>
+      <p>
+        在 Keynote 分镜模版中，选中每格画稿图片 → <strong>格式 → 高级 → 定义为媒体占位符</strong>。
+        请勿将模版「导出为 PowerPoint」再上传，以免破坏画框比例。
+      </p>
+    </article>
+
+    <article class="welcome-step">
+      <h2>3. 画稿与镜号</h2>
+      <p>
+        画稿按<strong>文件名排序</strong>对应 shot01、shot02…；模版每页 <strong>4×2</strong> 格。
+        描述镜号勿超过画稿张数（除非接受 blank 占位）。
+      </p>
+    </article>
+
+    <div class="welcome-actions">
+      <button type="button" class="btn btn-cta" id="enterBtn">进入工作台</button>
+      <a class="btn btn-secondary" href="/">稍后再看</a>
+    </div>
+  </main>
+
+  <script>
+    document.getElementById("enterBtn").addEventListener("click", async () => {
+      try {
+        await fetch("/api/onboarding/complete", { method: "POST" });
+      } catch (_) {}
+      window.location.href = "/";
+    });
+  </script>
+</body>
+</html>

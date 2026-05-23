@@ -30,9 +30,6 @@ try:
 except ImportError:
     Presentation = None
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_ROOT = PROJECT_ROOT / "output"
-
 INVALID_FILENAME_CHARS = re.compile(r'[/\\:*?"<>|]')
 
 

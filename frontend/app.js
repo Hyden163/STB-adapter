@@ -91,7 +91,7 @@ async function parseApiResponse(res) {
   const text = await res.text();
   if (!text || !text.trim()) {
     throw new Error(
-      `服务器返回空响应 (HTTP ${res.status})。请确认已通过 ./run.sh 启动，并访问 http://127.0.0.1:8765`
+      `服务器返回空响应 (HTTP ${res.status})。请启动「分镜适配」应用，并访问 http://127.0.0.1:8765`
     );
   }
   try {
@@ -314,7 +314,7 @@ previewBtn.addEventListener("click", async () => {
       );
     } else if (err.message === "Failed to fetch" || err.name === "TypeError") {
       showStatus(
-        "无法连接服务器。请在项目目录运行 ./run.sh，并用 http://127.0.0.1:8765 打开页面",
+        "无法连接服务器。请启动「分镜适配」应用，并用 http://127.0.0.1:8765 打开页面",
         "error"
       );
     } else {
@@ -450,7 +450,7 @@ rejectBtn.addEventListener("click", async () => {
 async function checkServer() {
   if (location.protocol === "file:") {
     showStatus(
-      "请通过 ./run.sh 启动后访问 http://127.0.0.1:8765 ，不要直接打开本地 HTML 文件",
+      "请启动「分镜适配」后访问 http://127.0.0.1:8765 ，不要直接打开本地 HTML 文件",
       "error"
     );
     previewBtn.disabled = true;
@@ -461,7 +461,7 @@ async function checkServer() {
     if (!res.ok) throw new Error("bad health");
   } catch (_) {
     showStatus(
-      "本地服务未运行。请在终端进入项目目录执行 ./run.sh，然后用 http://127.0.0.1:8765 打开本页",
+      "本地服务未运行。请启动「分镜适配」应用，然后用 http://127.0.0.1:8765 打开本页",
       "error"
     );
     previewBtn.disabled = true;
