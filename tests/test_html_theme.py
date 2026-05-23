@@ -38,6 +38,6 @@ def test_export_storyboard_html_cinema_markup(tmp_path):
     assert "/styles.css" in html
     assert "preview-grid" in html
     assert "preview-card film-frame" in html
-    assert "场记单 · 模版预览" in html
+    assert "分镜单 · 模版预览" in html
     assert "客户甲" in html
     assert "SHOT01" in html or "preview-label-shots" in html

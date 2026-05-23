@@ -366,6 +366,28 @@ body {
   color: var(--text-muted);
   font-size: 0.9rem;
   max-width: 52ch;
+  line-break: strict;
+  word-break: keep-all;
+}
+
+/* 页头说明：宽屏单行；窄屏仅在「，」后换行，「确认」等词组不拆开 */
+.panel-head > .panel-lead {
+  max-width: none;
+  width: max-content;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+@media (max-width: 860px) {
+  .panel-head > .panel-lead {
+    white-space: normal;
+    width: auto;
+  }
+}
+
+.lead-keep {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .panel {
@@ -742,7 +764,7 @@ body {
   color: var(--primary-hover);
 }
 
-/* Preview — 场记单（与导出 HTML 共用 preview-grid / preview-card） */
+/* Preview — 分镜单（与导出 HTML 共用 preview-grid / preview-card） */
 .preview-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));

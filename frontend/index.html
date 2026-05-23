@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/styles.css?v=20260523-2">
 </head>
 <body>
   <div class="letterbox letterbox-top" aria-hidden="true"></div>
@@ -29,7 +29,7 @@
         </span>
         <span class="brand-text">
           <span class="brand-name">STB Adapter</span>
-          <span class="brand-tag">Storyboard · 胶片分镜填充</span>
+          <span class="brand-tag">Shootningboard · 分镜自动编排</span>
         </span>
       </a>
       <span class="header-badge">LOCAL · OFFLINE</span>
@@ -43,7 +43,7 @@
           <span class="step-num">01</span>
           <span class="step-body">
             <span class="step-title">准备素材</span>
-            <span class="step-desc">画稿、模版、描述与页眉</span>
+            <span class="step-desc">画稿、模版、描述与标题</span>
           </span>
         </div>
         <div class="step" data-step="2">
@@ -73,7 +73,7 @@
         <div class="panel-head">
           <p class="panel-eyebrow">NEW PROJECT</p>
           <h1>开镜 · 准备素材</h1>
-          <p class="panel-lead">导入画稿与分镜模版，填充页眉与镜头描述后生成场记预览，确认再导出成片文件。</p>
+          <p class="panel-lead">导入画稿与分镜模版，填充标题与镜头描述后生成分镜预览，<span class="lead-keep">确认再导出分镜文件。</span></p>
         </div>
 
         <div class="card">
@@ -110,7 +110,7 @@
             <label for="templateFile">分镜模版</label>
             <div class="file-drop file-drop-compact">
               <label class="file-drop-label" for="templateFile">
-                <span>Mobil 分镜请用 <strong>.key</strong></span>
+                <span>分镜请用 <strong>.key</strong></span>
                 <span class="file-drop-hint">原生 .pptx 模版也可直接填充</span>
               </label>
               <input type="file" id="templateFile" class="file-input-native" accept=".key,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
@@ -135,7 +135,7 @@
             <span class="card-icon" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             </span>
-            <h2 class="card-title">页眉信息</h2>
+            <h2 class="card-title">标题信息</h2>
           </div>
           <p class="hint card-hint">写入模版表格中 Client / Title / Spot / Date 标签右侧单元格。</p>
           <div class="field-grid">
@@ -161,19 +161,19 @@
         <div class="action-bar">
           <button type="button" id="previewBtn" class="btn btn-cta">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            场记预览
+            分镜预览
           </button>
-          <p class="hint action-hint">预览为模版真实画幅与排版；定剪确认前不会写入最终交付文件。</p>
+          <p class="hint action-hint">预览为模版真实画幅与排版；<span class="lead-keep">预览确认前不会写入最终交付文件。</span></p>
         </div>
       </section>
 
       <section id="previewPanel" class="panel hidden">
         <div class="panel-head">
           <p class="panel-eyebrow">DAILIES</p>
-          <h2>场记单 · 模版预览</h2>
-          <p class="panel-lead">逐页核对画稿与镜头描述，确认无误后导出 Keynote / PPTX。</p>
+          <h2>分镜单 · 模版预览</h2>
+          <p class="panel-lead">逐页核对画稿与镜头描述，<span class="lead-keep">确认无误后导出 Keynote / PPTX。</span></p>
         </div>
-        <dl id="previewHeaderMeta" class="preview-header-meta hidden" aria-label="页眉信息"></dl>
+        <dl id="previewHeaderMeta" class="preview-header-meta hidden" aria-label="标题信息"></dl>
         <div id="previewGrid" class="preview-grid"></div>
 
         <div class="card confirm-card">
