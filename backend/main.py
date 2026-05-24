@@ -22,7 +22,7 @@ from backend.paths import FRONTEND_DIR, OUTPUT_ROOT, ensure_writable_dirs
 from backend.pipeline import reject_job, run_confirm_export
 from backend.preview_worker import get_progress, start_preview_task
 
-app = FastAPI(title="STB Adapter", version="1.1.0")
+app = FastAPI(title="STB Adapter", version="1.0.0")
 
 ensure_writable_dirs()
 
