@@ -195,6 +195,12 @@ def export_keynote_slide_previews(
         shutil.rmtree(export_tmp, ignore_errors=True)
         return [], warnings
 
+    for stale in out_dir.glob("*.png"):
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+
     preview_paths: list[Path] = []
     for i, src in enumerate(exported, start=1):
         dest = out_dir / f"{i:02d}.png"

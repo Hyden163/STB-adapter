@@ -15,6 +15,8 @@ const outputName = document.getElementById("outputName");
 const LAST_EXPORT_DIR_KEY = "stb_last_export_dir";
 const confirmBtn = document.getElementById("confirmBtn");
 const rejectBtn = document.getElementById("rejectBtn");
+const summaryBtn = document.getElementById("summaryBtn");
+const summaryCols = document.getElementById("summaryCols");
 const statusEl = document.getElementById("status");
 const resultEl = document.getElementById("result");
 
@@ -151,6 +153,9 @@ function renderWarnings(warnings) {
 
 function previewLabelHtml(item) {
   const raw = item.label || "";
+  if (/^归总第\d+页\s*$/.test(raw.trim())) {
+    return `<span class="preview-label-page">${escapeHtml(raw.trim())}</span>`;
+  }
   const m = raw.match(/^(第\d+页)\s*·\s*(.+)$/i);
   if (m) {
     const shots = m[2].replace(/shot/gi, "SHOT");
@@ -365,6 +370,61 @@ pickOutputDirBtn.addEventListener("click", async () => {
     showStatus(`选择文件夹失败: ${err.message}`, "error");
   } finally {
     pickOutputDirBtn.disabled = false;
+  }
+});
+
+summaryBtn.addEventListener("click", async () => {
+  if (!currentJobId) {
+    showStatus("请先生成预览", "error");
+    return;
+  }
+  const cols = parseInt(summaryCols?.value ?? "6", 10);
+  if (![6, 7, 8].includes(cols)) {
+    showStatus("每行格数请选择 6、7 或 8", "error");
+    summaryCols?.focus();
+    return;
+  }
+
+  summaryBtn.disabled = true;
+  showStatus("正在生成归总页并导出预览（Keynote 可能需要数十秒）…");
+
+  try {
+    const res = await fetch("/api/summary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        job_id: currentJobId,
+        cols_per_row: cols,
+      }),
+    });
+    const data = await parseApiResponse(res);
+
+    if (!data.ok && !data.preview_images?.length) {
+      showStatus(data.error || "归总页生成失败", "error");
+      resultEl.classList.remove("hidden");
+      resultEl.className = "result error";
+      resultEl.innerHTML = renderWarnings(data.warnings);
+      return;
+    }
+
+    showPreview({
+      job_id: data.job_id,
+      preview_images: data.preview_images,
+      shot_count: data.shot_count,
+      warnings: data.warnings,
+    });
+    hideStatus();
+    resultEl.classList.remove("hidden");
+    resultEl.className = "result ok";
+    const htmlLink = data.html_storyboard_url
+      ? `<p><a href="${data.html_storyboard_url}" target="_blank" rel="noopener">在浏览器中打开 HTML 分镜页</a></p>`
+      : "";
+    const pageN = data.preview_images?.length || 0;
+    resultEl.innerHTML = `<p><strong>归总页已生成</strong> — 共 ${data.shot_count} 张画稿，当前预览 ${pageN} 页（含分镜页与归总页）。请核对后导出。</p>${htmlLink}${renderWarnings(data.warnings)}`;
+  } catch (err) {
+    showStatus(`请求失败: ${err.message}`, "error");
+  } finally {
+    summaryBtn.disabled = false;
   }
 });
 

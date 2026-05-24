@@ -19,7 +19,7 @@ from backend.job_store import job_dir
 from backend.models import StoryboardHeader
 from backend.onboarding import mark_onboarding_complete, onboarding_status
 from backend.paths import FRONTEND_DIR, OUTPUT_ROOT, ensure_writable_dirs
-from backend.pipeline import reject_job, run_confirm_export
+from backend.pipeline import reject_job, run_confirm_export, run_summary_pages
 from backend.preview_worker import get_progress, start_preview_task
 
 app = FastAPI(title="STB Adapter", version="1.5.0-dev")
@@ -237,6 +237,11 @@ class RejectBody(BaseModel):
     job_id: str
 
 
+class SummaryBody(BaseModel):
+    job_id: str
+    cols_per_row: int = 6
+
+
 class PickFolderBody(BaseModel):
     default_path: str = ""
 
@@ -285,6 +290,46 @@ async def confirm(body: ConfirmBody):
 async def reject(body: RejectBody):
     deleted = reject_job(body.job_id)
     return {"ok": deleted, "job_id": body.job_id}
+
+
+@app.post("/api/summary")
+async def generate_summary(body: SummaryBody):
+    try:
+        from backend.parsers.summary_layout import SummaryGridError, validate_summary_cols
+
+        try:
+            validate_summary_cols(body.cols_per_row)
+        except SummaryGridError as e:
+            return {
+                "ok": False,
+                "job_id": body.job_id,
+                "preview_images": [],
+                "shot_count": 0,
+                "warnings": [str(e)],
+                "error": str(e),
+            }
+        result = run_summary_pages(body.job_id, body.cols_per_row)
+        ok = result.status == "awaiting_confirm"
+        html_url = (
+            f"/output/{body.job_id}/index.html"
+            if ok and result.preview_images
+            else None
+        )
+        return {
+            "ok": ok,
+            "job_id": result.job_id,
+            "preview_images": [img.to_dict() for img in result.preview_images],
+            "shot_count": result.shot_count,
+            "warnings": result.warnings,
+            "preview_export_ok": bool(result.preview_images),
+            "html_storyboard_url": html_url,
+            "error": None
+            if result.status == "awaiting_confirm"
+            else (result.warnings[0] if result.warnings else "归总页生成失败"),
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return {"ok": False, "error": str(e), "warnings": []}
 
 
 @app.get("/api/health")

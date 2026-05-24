@@ -244,6 +244,8 @@ def render_artwork_for_frame(
     height_emu: int,
     mode: str = "cover",
     cache_dir: Path | None = None,
+    *,
+    letterbox_rgb: tuple[int, int, int] = (255, 255, 255),
 ) -> Path:
     from PIL import Image
 
@@ -257,7 +259,7 @@ def render_artwork_for_frame(
             scale = min(w_px / im.width, h_px / im.height)
             nw, nh = max(1, int(im.width * scale)), max(1, int(im.height * scale))
             resized = im.resize((nw, nh), Image.Resampling.LANCZOS)
-            canvas = Image.new("RGB", (w_px, h_px), (255, 255, 255))
+            canvas = Image.new("RGB", (w_px, h_px), letterbox_rgb)
             canvas.paste(resized, ((w_px - nw) // 2, (h_px - nh) // 2))
             out_im = canvas
         else:

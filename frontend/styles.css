@@ -876,6 +876,19 @@ body {
   vertical-align: middle;
 }
 
+.summary-card {
+  margin-top: 1.25rem;
+}
+
+.summary-card .hint {
+  margin-bottom: 1rem;
+}
+
+.summary-fields {
+  max-width: 12rem;
+  margin-bottom: 1rem;
+}
+
 .confirm-card {
   margin-top: 0.5rem;
 }

@@ -126,6 +126,11 @@ class JobMeta:
     filled_image_count: int = 0
     filled_text_count: int = 0
     header: dict[str, str] = field(default_factory=dict)
+    artwork_dir: str = ""
+    artwork_count: int = 0
+    storyboard_slide_count: int = 0
+    summary_slide_count: int = 0
+    summary_page_shots: list[list[int]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -143,6 +148,11 @@ class JobMeta:
             filled_image_count=data.get("filled_image_count", 0),
             filled_text_count=data.get("filled_text_count", 0),
             header=data.get("header") or {},
+            artwork_dir=str(data.get("artwork_dir") or ""),
+            artwork_count=int(data.get("artwork_count") or 0),
+            storyboard_slide_count=int(data.get("storyboard_slide_count") or 0),
+            summary_slide_count=int(data.get("summary_slide_count") or 0),
+            summary_page_shots=data.get("summary_page_shots") or [],
         )
 
 

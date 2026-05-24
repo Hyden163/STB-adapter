@@ -176,6 +176,27 @@
         <dl id="previewHeaderMeta" class="preview-header-meta hidden" aria-label="标题信息"></dl>
         <div id="previewGrid" class="preview-grid"></div>
 
+        <div class="card summary-card">
+          <div class="card-head">
+            <span class="card-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+            </span>
+            <h3 class="card-title">归总页</h3>
+          </div>
+          <p class="hint">在 Keynote 末尾追加空白页，按镜号排列全部画稿；镜号为<strong>白色</strong>，画稿比例与裁切与分镜模版一致。行数按画布高度自动计算（行距画稿高的 30%，页眉页脚各 50%）。</p>
+          <div class="field summary-fields">
+            <label for="summaryCols">每行格数</label>
+            <select id="summaryCols" class="input">
+              <option value="6" selected>6</option>
+              <option value="7">7</option>
+              <option value="8">8</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="summaryBtn" class="btn btn-secondary">生成归总页并刷新预览</button>
+          </div>
+        </div>
+
         <div class="card confirm-card">
           <div class="card-head">
             <span class="card-icon" aria-hidden="true">
