@@ -19,10 +19,11 @@ from backend.job_store import job_dir
 from backend.models import StoryboardHeader
 from backend.onboarding import mark_onboarding_complete, onboarding_status
 from backend.paths import FRONTEND_DIR, OUTPUT_ROOT, ensure_writable_dirs
+from backend.parsers.storyboard_material import resolve_storyboard_material
 from backend.pipeline import reject_job, run_confirm_export, run_summary_pages
 from backend.preview_worker import get_progress, start_preview_task
 
-app = FastAPI(title="STB Adapter", version="1.5.0-dev")
+app = FastAPI(title="STB Adapter", version="1.6.0-dev")
 
 ensure_writable_dirs()
 
@@ -87,7 +88,11 @@ async def styles():
 
 @app.get("/app.js")
 async def app_js():
-    return FileResponse(FRONTEND_DIR / "app.js", media_type="application/javascript")
+    return FileResponse(
+        FRONTEND_DIR / "app.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 async def _save_uploads_to_job(
@@ -138,11 +143,87 @@ async def _save_uploads_to_job(
     return art_dir, tpl_path, desc_path, uploaded_art_dir
 
 
+async def _prepare_job_from_material(
+    job_id: str,
+    material_root: str,
+) -> tuple[Path, Path, Path, Path | None, list[str]]:
+    """从分镜素材根目录解析路径，模版/描述复制到 incoming 备份。"""
+    mat, warnings = resolve_storyboard_material(Path(material_root.strip()))
+    incoming = job_dir(job_id) / "incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+
+    tpl_suffix = mat.template_path.suffix.lower()
+    desc_suffix = mat.description_path.suffix.lower()
+    tpl_path = incoming / f"template{tpl_suffix}"
+    desc_path = incoming / f"description{desc_suffix}"
+    shutil.copy2(mat.template_path, tpl_path)
+    shutil.copy2(mat.description_path, desc_path)
+    return mat.artwork_dir, tpl_path, desc_path, None, warnings
+
+
+class PickFolderBody(BaseModel):
+    default_path: str = ""
+
+
+class MaterialRootBody(BaseModel):
+    material_root: str = ""
+
+
+@app.post("/api/resolve-material")
+async def resolve_material(body: MaterialRootBody):
+    """校验分镜素材文件夹结构并返回解析到的路径。"""
+    try:
+        mat, warnings = resolve_storyboard_material(Path(body.material_root.strip()))
+        return {
+            "ok": True,
+            "root": str(mat.root),
+            "artwork_dir": str(mat.artwork_dir),
+            "template_path": str(mat.template_path),
+            "description_path": str(mat.description_path),
+            "warnings": warnings,
+        }
+    except ValueError as e:
+        return {"ok": False, "error": str(e), "warnings": []}
+
+
+@app.post("/api/pick-material-folder")
+def pick_material_folder(body: PickFolderBody = PickFolderBody()):
+    """选择分镜素材根目录（macOS 文件夹对话框，同步路由在线程池中执行）。"""
+    default = (body.default_path or "").strip()
+    path, cancelled, warnings = pick_folder_mac(
+        prompt="请选择分镜素材文件夹",
+        default_path=default or None,
+    )
+    if cancelled:
+        return {"ok": False, "cancelled": True, "path": "", "warnings": warnings}
+    if not path:
+        return {
+            "ok": False,
+            "cancelled": False,
+            "path": "",
+            "error": warnings[0] if warnings else "未选择文件夹",
+            "warnings": warnings,
+        }
+    try:
+        mat, extra = resolve_storyboard_material(Path(path))
+        return {
+            "ok": True,
+            "path": str(mat.root),
+            "artwork_dir": str(mat.artwork_dir),
+            "template_path": str(mat.template_path),
+            "description_path": str(mat.description_path),
+            "warnings": warnings + extra,
+        }
+    except ValueError as e:
+        return {"ok": False, "path": path, "error": str(e), "warnings": warnings}
+
+
 @app.post("/api/preview")
 async def preview(
+    material_root: str = Form(""),
     artwork_path: str = Form(""),
-    template: UploadFile = File(...),
-    description: UploadFile = File(...),
+    template: Optional[UploadFile] = File(None),
+    description: Optional[UploadFile] = File(None),
     artwork_files: Optional[List[UploadFile]] = File(None),
     header_client: str = Form(""),
     header_title: str = Form(""),
@@ -153,13 +234,21 @@ async def preview(
     uploads = artwork_files or []
     try:
         job_id = uuid.uuid4().hex[:12]
-        art_dir, tpl_path, desc_path, uploaded_art_dir = await _save_uploads_to_job(
-            job_id,
-            artwork_path,
-            template,
-            description,
-            uploads,
-        )
+        extra_warnings: list[str] = []
+        if material_root.strip():
+            art_dir, tpl_path, desc_path, uploaded_art_dir, extra_warnings = (
+                await _prepare_job_from_material(job_id, material_root)
+            )
+        else:
+            if template is None or description is None:
+                raise ValueError("请选择分镜素材文件夹，或分别上传模版与描述")
+            art_dir, tpl_path, desc_path, uploaded_art_dir = await _save_uploads_to_job(
+                job_id,
+                artwork_path,
+                template,
+                description,
+                uploads,
+            )
         header = StoryboardHeader.from_form(
             client=header_client,
             title=header_title,
@@ -179,6 +268,7 @@ async def preview(
             "job_id": job_id,
             "status": "processing",
             "message": "任务已开始，请稍候…",
+            "warnings": extra_warnings,
         }
     except ValueError as e:
         return JSONResponse(
@@ -204,9 +294,10 @@ async def preview_status(job_id: str):
 
 @app.post("/api/process")
 async def process_alias(
+    material_root: str = Form(""),
     artwork_path: str = Form(""),
-    template: UploadFile = File(...),
-    description: UploadFile = File(...),
+    template: Optional[UploadFile] = File(None),
+    description: Optional[UploadFile] = File(None),
     style_url: str = Form(""),
     artwork_files: Optional[List[UploadFile]] = File(None),
     header_client: str = Form(""),
@@ -216,6 +307,7 @@ async def process_alias(
 ):
     """兼容旧前端：等同于 /api/preview（忽略 style_url）。"""
     return await preview(
+        material_root=material_root,
         artwork_path=artwork_path,
         template=template,
         description=description,
@@ -242,12 +334,8 @@ class SummaryBody(BaseModel):
     cols_per_row: int = 6
 
 
-class PickFolderBody(BaseModel):
-    default_path: str = ""
-
-
 @app.post("/api/pick-folder")
-async def pick_folder(body: PickFolderBody = PickFolderBody()):
+def pick_folder(body: PickFolderBody = PickFolderBody()):
     """打开 macOS 系统文件夹选择对话框，返回 POSIX 路径。"""
     default = (body.default_path or "").strip()
     path, cancelled, warnings = pick_folder_mac(

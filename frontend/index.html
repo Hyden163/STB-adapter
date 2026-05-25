@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20260523-2">
+  <link rel="stylesheet" href="/styles.css?v=20260525-grid">
 </head>
 <body>
   <div class="letterbox letterbox-top" aria-hidden="true"></div>
@@ -43,7 +43,7 @@
           <span class="step-num">01</span>
           <span class="step-body">
             <span class="step-title">准备素材</span>
-            <span class="step-desc">画稿、模版、描述与标题</span>
+            <span class="step-desc">分镜素材文件夹与标题</span>
           </span>
         </div>
         <div class="step" data-step="2">
@@ -73,7 +73,7 @@
         <div class="panel-head">
           <p class="panel-eyebrow">NEW PROJECT</p>
           <h1>开镜 · 准备素材</h1>
-          <p class="panel-lead">导入画稿与分镜模版，填充标题与镜头描述后生成分镜预览，<span class="lead-keep">确认再导出分镜文件。</span></p>
+          <p class="panel-lead">选择一个<strong>分镜素材文件夹</strong>，程序自动识别画稿、模版与描述，<span class="lead-keep">确认后再导出分镜文件。</span></p>
         </div>
 
         <div class="card">
@@ -81,53 +81,26 @@
             <span class="card-icon" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
             </span>
-            <h2 class="card-title">画稿素材</h2>
+            <h2 class="card-title">分镜素材</h2>
+          </div>
+          <div class="hint card-hint material-requirements">
+            <p class="material-requirements-lead">所选文件夹内须包含：</p>
+            <ul class="material-requirements-list">
+              <li>画稿图片所在子目录为 <strong>/STB pics/</strong></li>
+              <li>以 <strong>Shootingboard layout</strong> 为文件名的分镜模版（<span class="label-en">.key</span> / <span class="label-en">.pptx</span>）</li>
+              <li>以 <strong>Shootinglist</strong> 开头的 <span class="label-en">.txt</span> 分镜描述</li>
+            </ul>
           </div>
           <div class="field">
-            <label for="artworkPath">文件夹路径（推荐）</label>
-            <input type="text" id="artworkPath" class="input" placeholder="/Users/你/画稿文件夹" autocomplete="off">
-            <p class="hint">Mac 本机绝对路径；或在下方选择文件夹上传。</p>
-          </div>
-          <div class="file-drop">
-            <label class="file-drop-label" for="artworkUpload">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span>选择画稿文件夹</span>
-              <span class="file-drop-hint">支持 webkitdirectory 多图上传</span>
-            </label>
-            <input type="file" id="artworkUpload" class="file-input-native" webkitdirectory directory multiple accept="image/*">
-            <p class="file-name" id="artworkUploadName" hidden></p>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <span class="card-icon" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            </span>
-            <h2 class="card-title">模版与描述</h2>
-          </div>
-          <div class="field">
-            <label for="templateFile">分镜模版</label>
-            <div class="file-drop file-drop-compact">
-              <label class="file-drop-label" for="templateFile">
-                <span>分镜请用 <strong>.key</strong></span>
-                <span class="file-drop-hint">原生 .pptx 模版也可直接填充</span>
-              </label>
-              <input type="file" id="templateFile" class="file-input-native" accept=".key,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
-              <p class="file-name" id="templateFileName" hidden></p>
+            <label for="materialRoot">素材文件夹路径</label>
+            <div class="path-row">
+              <input type="text" id="materialRoot" class="input" placeholder="/Users/你/项目/分镜素材" autocomplete="off">
+              <button type="button" id="pickMaterialBtn" class="btn btn-secondary">选择文件夹…</button>
             </div>
-            <p class="hint">.key 在 Keynote 内直接替换画稿与文字，保留画框比例；<strong>不会</strong>导出为 PPTX。</p>
+            <p id="materialPickHint" class="hint hidden" role="status"></p>
+            <p class="hint">可弹出系统对话框选择；路径可手动粘贴，不存在时会自动校验。</p>
           </div>
-          <div class="field">
-            <label for="descriptionFile">分镜描述</label>
-            <div class="file-drop file-drop-compact">
-              <label class="file-drop-label" for="descriptionFile">
-                <span>选择 .txt / .docx / .pages</span>
-              </label>
-              <input type="file" id="descriptionFile" class="file-input-native" accept=".txt,.docx,.pages,text/plain">
-              <p class="file-name" id="descriptionFileName" hidden></p>
-            </div>
-          </div>
+          <dl id="materialResolved" class="card-meta hidden" aria-live="polite" aria-label="已识别素材"></dl>
         </div>
 
         <div class="card">
@@ -233,6 +206,6 @@
     </main>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=20260525-grid"></script>
 </body>
 </html>

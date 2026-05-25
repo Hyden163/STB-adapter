@@ -1,7 +1,7 @@
-const artworkPath = document.getElementById("artworkPath");
-const artworkUpload = document.getElementById("artworkUpload");
-const templateFile = document.getElementById("templateFile");
-const descriptionFile = document.getElementById("descriptionFile");
+const materialRoot = document.getElementById("materialRoot");
+const pickMaterialBtn = document.getElementById("pickMaterialBtn");
+const materialPickHint = document.getElementById("materialPickHint");
+const materialResolved = document.getElementById("materialResolved");
 const headerClient = document.getElementById("headerClient");
 const headerTitle = document.getElementById("headerTitle");
 const headerSpot = document.getElementById("headerSpot");
@@ -22,6 +22,8 @@ const resultEl = document.getElementById("result");
 
 let currentJobId = null;
 let previewTimer = null;
+let materialReady = false;
+let pickingMaterialFolder = false;
 
 const PREVIEW_TIMEOUT_MS = 8 * 60 * 1000;
 
@@ -35,52 +37,45 @@ function setWorkflowStep(activeStep) {
   });
 }
 
-function bindFileNameDisplay(inputEl, nameEl, dropEl) {
-  if (!inputEl || !nameEl) return;
-  inputEl.addEventListener("change", () => {
-    const files = inputEl.files;
-    if (!files?.length) {
-      nameEl.hidden = true;
-      nameEl.textContent = "";
-      dropEl?.classList.remove("has-file");
-      return;
-    }
-    if (inputEl.webkitdirectory && files.length > 1) {
-      nameEl.textContent = `已选 ${files.length} 个文件`;
-    } else {
-      nameEl.textContent = files[0].name;
-    }
-    nameEl.hidden = false;
-    dropEl?.classList.add("has-file");
-  });
-}
-
-bindFileNameDisplay(
-  artworkUpload,
-  document.getElementById("artworkUploadName"),
-  artworkUpload?.closest(".file-drop")
-);
-bindFileNameDisplay(
-  templateFile,
-  document.getElementById("templateFileName"),
-  templateFile?.closest(".file-drop")
-);
-bindFileNameDisplay(
-  descriptionFile,
-  document.getElementById("descriptionFileName"),
-  descriptionFile?.closest(".file-drop")
-);
-
 setWorkflowStep(1);
 
+function showMaterialPickHint(msg, isError = false) {
+  if (!materialPickHint) return;
+  materialPickHint.textContent = msg;
+  materialPickHint.classList.remove("hidden", "is-error");
+  if (isError) materialPickHint.classList.add("is-error");
+}
+
+function hideMaterialPickHint() {
+  materialPickHint?.classList.add("hidden");
+}
+
 function showStatus(msg, type = "loading") {
+  if (!statusEl) {
+    showMaterialPickHint(msg, type === "error");
+    return;
+  }
   statusEl.className = `status ${type}`;
   statusEl.textContent = msg;
   statusEl.classList.remove("hidden");
+  statusEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function hideStatus() {
-  statusEl.classList.add("hidden");
+  statusEl?.classList.add("hidden");
+}
+
+async function ensureServerOnline() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const res = await fetch("/api/health", { signal: controller.signal });
+    return res.ok;
+  } catch (_) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function escapeHtml(s) {
@@ -106,37 +101,168 @@ async function parseApiResponse(res) {
   }
 }
 
+function clearMaterialResolvedWarn() {
+  document.getElementById("materialResolvedWarn")?.remove();
+}
+
+function renderMaterialResolved(data) {
+  if (!materialResolved) return;
+  clearMaterialResolvedWarn();
+  if (!data?.ok) {
+    materialResolved.classList.add("hidden");
+    materialResolved.innerHTML = "";
+    materialReady = false;
+    return;
+  }
+  materialReady = true;
+  materialResolved.classList.remove("hidden");
+  let html = "";
+  html += `<div><dt>画稿 <span class="label-en">Artwork</span></dt><dd>${escapeHtml(data.artwork_dir)}</dd></div>`;
+  html += `<div><dt>模版 <span class="label-en">Template</span></dt><dd>${escapeHtml(data.template_path)}</dd></div>`;
+  html += `<div><dt>描述 <span class="label-en">Script</span></dt><dd>${escapeHtml(data.description_path)}</dd></div>`;
+  materialResolved.innerHTML = html;
+  if (data.warnings?.length) {
+    const warn = document.createElement("div");
+    warn.id = "materialResolvedWarn";
+    warn.className = "hint";
+    warn.innerHTML = renderWarnings(data.warnings);
+    materialResolved.after(warn);
+  }
+}
+
+async function resolveMaterialPath(path) {
+  const trimmed = (path || "").trim();
+  if (!trimmed) {
+    materialReady = false;
+    renderMaterialResolved(null);
+    return null;
+  }
+  const res = await fetch("/api/resolve-material", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ material_root: trimmed }),
+  });
+  const data = await parseApiResponse(res);
+  if (!data.ok) {
+    materialReady = false;
+    renderMaterialResolved(null);
+    showStatus(data.error || "分镜素材文件夹不符合约定", "error");
+    return null;
+  }
+  renderMaterialResolved(data);
+  return data;
+}
+
+let resolveDebounce = null;
+materialRoot?.addEventListener("change", () => {
+  clearTimeout(resolveDebounce);
+  resolveDebounce = setTimeout(() => resolveMaterialPath(materialRoot.value), 400);
+});
+materialRoot?.addEventListener("blur", () => resolveMaterialPath(materialRoot.value));
+
+async function requestPickFolder(url, defaultPath) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 320000);
+  try {
+    return await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ default_path: defaultPath || "" }),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handlePickMaterialFolder(ev) {
+  ev?.preventDefault?.();
+  if (pickingMaterialFolder) return;
+  if (!pickMaterialBtn) {
+    showMaterialPickHint("页面未加载完整，请硬刷新 (Cmd+Shift+R)", true);
+    return;
+  }
+  pickingMaterialFolder = true;
+  const prevLabel = pickMaterialBtn.textContent;
+  pickMaterialBtn.disabled = true;
+  pickMaterialBtn.textContent = "选择中…";
+  showMaterialPickHint("正在连接本地服务…");
+  showStatus(
+    "请在 Finder 弹出的对话框中选择分镜素材文件夹（若被浏览器挡住，请点 Dock 中的 Finder）…"
+  );
+
+  if (!(await ensureServerOnline())) {
+    const offlineMsg =
+      "本地服务未启动。请双击「启动分镜适配.command」或运行 ./run.sh，再刷新本页。";
+    showMaterialPickHint(offlineMsg, true);
+    showStatus(offlineMsg, "error");
+    pickMaterialBtn.disabled = false;
+    pickMaterialBtn.textContent = prevLabel;
+    return;
+  }
+
+  showMaterialPickHint("等待 Finder 对话框…");
+  try {
+    const res = await requestPickFolder(
+      "/api/pick-material-folder",
+      materialRoot?.value?.trim() || ""
+    );
+    const data = await parseApiResponse(res);
+    if (data.cancelled) {
+      hideMaterialPickHint();
+      hideStatus();
+      return;
+    }
+    if (!data.ok) {
+      const extra = data.warnings?.length
+        ? ` ${data.warnings.join(" ")}`
+        : "";
+      const errMsg = (data.error || "未能识别分镜素材") + extra;
+      showMaterialPickHint(errMsg, true);
+      showStatus(errMsg, "error");
+      if (data.path && materialRoot) materialRoot.value = data.path;
+      return;
+    }
+    if (materialRoot) materialRoot.value = data.path;
+    renderMaterialResolved(data);
+    showMaterialPickHint("已选择素材文件夹");
+    hideStatus();
+  } catch (err) {
+    const msg =
+      err.name === "AbortError"
+        ? "选择文件夹超时，请重试或手动粘贴路径"
+        : err.message;
+    showMaterialPickHint(`选择失败: ${msg}`, true);
+    showStatus(`选择文件夹失败: ${msg}`, "error");
+  } finally {
+    pickingMaterialFolder = false;
+    pickMaterialBtn.disabled = false;
+    pickMaterialBtn.textContent = prevLabel;
+  }
+}
+
+pickMaterialBtn?.addEventListener("click", handlePickMaterialFolder);
+
 function buildFormData() {
   const form = new FormData();
-  form.append("artwork_path", artworkPath.value.trim());
-  form.append("template", templateFile.files[0]);
-  form.append("description", descriptionFile.files[0]);
+  form.append("material_root", materialRoot?.value?.trim() || "");
   form.append("header_client", headerClient.value.trim());
   form.append("header_title", headerTitle.value.trim());
   form.append("header_spot", headerSpot.value.trim());
   form.append("header_date", headerDate.value.trim());
-  if (artworkUpload.files.length > 0) {
-    for (const f of artworkUpload.files) {
-      form.append("artwork_files", f, f.webkitRelativePath || f.name);
-    }
-  }
   return form;
 }
 
-function validateInputs() {
-  if (!templateFile.files[0]) {
-    showStatus("请选择模版文件", "error");
+async function validateInputs() {
+  const path = materialRoot?.value?.trim();
+  if (!path) {
+    showStatus("请选择分镜素材文件夹", "error");
+    materialRoot?.focus();
     return false;
   }
-  if (!descriptionFile.files[0]) {
-    showStatus("请选择分镜描述文件", "error");
-    return false;
-  }
-  const hasPath = artworkPath.value.trim().length > 0;
-  const hasUpload = artworkUpload.files.length > 0;
-  if (!hasPath && !hasUpload) {
-    showStatus("请填写画稿文件夹路径或上传画稿", "error");
-    return false;
+  if (!materialReady) {
+    const data = await resolveMaterialPath(path);
+    if (!data?.ok) return false;
   }
   return true;
 }
@@ -185,173 +311,113 @@ function fillPreviewHeaderMeta() {
     meta.innerHTML = "";
     return;
   }
+  meta.classList.remove("hidden");
   meta.innerHTML = fields
     .map(
       ([k, v]) =>
         `<div><dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd></div>`
     )
     .join("");
-  meta.classList.remove("hidden");
 }
 
 function showPreview(data) {
   currentJobId = data.job_id;
-  previewGrid.innerHTML = "";
-  fillPreviewHeaderMeta();
-  const images = data.preview_images || [];
-  if (!images.length) {
-    previewGrid.innerHTML =
-      "<p class='hint'>未生成预览图（填充可能已完成）。请查看下方提示，或确认 Keynote 权限后重试；也可直接确认导出。</p>";
-  } else {
-    images.forEach((item) => {
-      const card = document.createElement("div");
-      card.className = "preview-card film-frame";
-      const alt = item.label || `第${item.page_number || 1}页`;
-      card.innerHTML = `
-        <div class="preview-label">${previewLabelHtml(item)}</div>
-        <img src="${escapeHtml(item.url)}" alt="${escapeHtml(alt)}" loading="lazy">
-      `;
-      previewGrid.appendChild(card);
-    });
-  }
   previewPanel.classList.remove("hidden");
-  setWorkflowStep(3);
-  restoreLastExportDir();
-  previewPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  setWorkflowStep(2);
+  fillPreviewHeaderMeta();
+  previewGrid.innerHTML = "";
+  (data.preview_images || []).forEach((item) => {
+    const card = document.createElement("div");
+    card.className = "preview-card";
+    card.innerHTML = `
+      <div class="preview-label">${previewLabelHtml(item)}</div>
+      <img src="${item.url}?t=${Date.now()}" alt="${escapeHtml(item.label || "")}" loading="lazy">
+    `;
+    previewGrid.appendChild(card);
+  });
 }
 
-function stopPreviewProgress() {
-  if (previewTimer) {
-    clearInterval(previewTimer);
-    previewTimer = null;
-  }
-}
-
-function isPreviewFinished(data) {
-  return (
-    data.step === "done" ||
-    data.step === "error" ||
-    data.status === "awaiting_confirm" ||
-    data.status === "failed"
-  );
-}
-
-async function pollPreviewJob(jobId, controller) {
-  while (true) {
-    if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
-    const res = await fetch(`/api/preview/${jobId}/status`, {
-      signal: controller.signal,
-    });
-    const data = await parseApiResponse(res);
-    if (data.message) {
-      showStatus(data.message);
-    }
-    if (isPreviewFinished(data)) {
-      return data;
-    }
-    await new Promise((r) => setTimeout(r, 1000));
-  }
-}
-
-previewBtn.addEventListener("click", async () => {
-  if (!validateInputs()) return;
+previewBtn?.addEventListener("click", async () => {
+  if (!(await validateInputs())) return;
 
   previewBtn.disabled = true;
-  setWorkflowStep(2);
-  showStatus("正在上传文件…");
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), PREVIEW_TIMEOUT_MS);
+  showStatus("正在提交分镜预览任务…");
 
   try {
     const res = await fetch("/api/preview", {
       method: "POST",
       body: buildFormData(),
-      signal: controller.signal,
     });
-    const startData = await parseApiResponse(res);
+    const data = await parseApiResponse(res);
 
-    if (!res.ok || !startData.job_id) {
-      showStatus(startData.error || "无法启动预览任务", "error");
+    if (!data.ok) {
+      showStatus(data.error || "预览任务启动失败", "error");
+      previewBtn.disabled = false;
       return;
     }
 
-    currentJobId = startData.job_id;
-    showStatus(startData.message || "任务已开始…");
+    currentJobId = data.job_id;
+    const started = Date.now();
+    showStatus("正在填充模版并生成预览（Keynote 可能需要数十秒）…");
 
-    const data = await pollPreviewJob(startData.job_id, controller);
-
-    const fillFailed =
-      !data.ok ||
-      (data.filled_image_count !== undefined && data.filled_image_count === 0);
-
-    if (fillFailed) {
-      showStatus(data.error || "画稿未能填入模版", "error");
-      resultEl.classList.remove("hidden");
-      resultEl.className = "result error";
-      resultEl.innerHTML = renderWarnings(data.warnings);
-      if (data.preview_images?.length) {
-        showPreview(data);
-      } else {
-        previewPanel.classList.add("hidden");
+    const poll = async () => {
+      if (Date.now() - started > PREVIEW_TIMEOUT_MS) {
+        showStatus("预览超时，请检查 Keynote 权限后重试", "error");
+        previewBtn.disabled = false;
+        return;
       }
-      return;
-    }
+      const st = await fetch(`/api/preview/${currentJobId}/status`);
+      const prog = await parseApiResponse(st);
+      if (!prog.ok && prog.error) {
+        showStatus(prog.error, "error");
+        previewBtn.disabled = false;
+        return;
+      }
+      if (prog.status === "processing") {
+        showStatus(prog.message || "处理中…");
+        previewTimer = setTimeout(poll, 1500);
+        return;
+      }
+      previewBtn.disabled = false;
+      if (prog.status === "failed") {
+        showStatus(prog.error || "预览失败", "error");
+        resultEl.classList.remove("hidden");
+        resultEl.className = "result error";
+        resultEl.innerHTML = renderWarnings(prog.warnings);
+        return;
+      }
+      showPreview(prog);
+      hideStatus();
+      resultEl.classList.remove("hidden");
+      resultEl.className = "result ok";
+      const imgN = prog.filled_image_count ?? 0;
+      const txtN = prog.filled_text_count ?? 0;
+      const previewNote =
+        prog.preview_export_ok === false
+          ? "（模版已填充，预览图导出可能未完成）"
+          : "";
+      const htmlLink = prog.html_storyboard_url
+        ? `<p><a href="${prog.html_storyboard_url}" target="_blank" rel="noopener">在浏览器中打开 HTML 分镜页</a></p>`
+        : "";
+      resultEl.innerHTML = `<p><strong>预览任务完成${previewNote}</strong> — 已替换 <strong>${imgN}</strong> 张画稿、<strong>${txtN}</strong> 条描述；共 ${prog.shot_count} 张画稿，${prog.preview_images?.length || 0} 页预览。请核对每页 4×2 格子后确认导出。</p>${htmlLink}${renderWarnings(prog.warnings)}`;
+    };
 
-    showPreview(data);
-    hideStatus();
-    resultEl.classList.remove("hidden");
-    resultEl.className = "result ok";
-    const imgN = data.filled_image_count ?? "?";
-    const txtN = data.filled_text_count ?? "?";
-    const previewNote = data.preview_export_ok
-      ? ""
-      : "（预览图未导出，填充已完成，可尝试确认导出）";
-    const htmlLink = data.html_storyboard_url
-      ? `<p><a href="${data.html_storyboard_url}" target="_blank" rel="noopener">在浏览器中打开 HTML 分镜页</a>（影院主题，含逐镜画稿与描述）</p>`
-      : "";
-    resultEl.innerHTML = `<p><strong>预览任务完成${previewNote}</strong> — 已替换 <strong>${imgN}</strong> 张画稿、<strong>${txtN}</strong> 条描述；共 ${data.shot_count} 张画稿，${data.preview_images?.length || 0} 页预览。请核对每页 4×2 格子后确认导出。</p>${htmlLink}${renderWarnings(data.warnings)}`;
+    poll();
   } catch (err) {
-    if (err.name === "AbortError") {
-      showStatus(
-        "处理超时（超过 8 分钟）。请关闭 Keynote 弹窗、确认自动化权限后重试；Mobil 模版请使用 .key，不要从 Keynote 导出 PPTX。",
-        "error"
-      );
-    } else if (err.message === "Failed to fetch" || err.name === "TypeError") {
-      showStatus(
-        "无法连接服务器。请启动「分镜适配」应用，并用 http://127.0.0.1:8765 打开页面",
-        "error"
-      );
-    } else {
-      showStatus(`请求失败: ${err.message}`, "error");
-    }
-  } finally {
-    clearTimeout(timeoutId);
-    stopPreviewProgress();
+    showStatus(`请求失败: ${err.message}`, "error");
     previewBtn.disabled = false;
   }
 });
 
-function restoreLastExportDir() {
-  try {
-    const saved = localStorage.getItem(LAST_EXPORT_DIR_KEY);
-    if (saved && !outputDirPath.value.trim()) {
-      outputDirPath.value = saved;
-    }
-  } catch (_) {}
-}
-
-pickOutputDirBtn.addEventListener("click", async () => {
+pickOutputDirBtn?.addEventListener("click", async () => {
+  if (!pickOutputDirBtn) return;
   pickOutputDirBtn.disabled = true;
-  showStatus("请在弹出的窗口中选择文件夹…");
+  showStatus("请在 Finder 弹出的对话框中选择导出文件夹…");
   try {
-    const res = await fetch("/api/pick-folder", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        default_path: outputDirPath.value.trim(),
-      }),
-    });
+    const res = await requestPickFolder(
+      "/api/pick-folder",
+      outputDirPath.value.trim() || localStorage.getItem(LAST_EXPORT_DIR_KEY) || ""
+    );
     const data = await parseApiResponse(res);
     if (data.cancelled) {
       hideStatus();
@@ -362,9 +428,7 @@ pickOutputDirBtn.addEventListener("click", async () => {
       return;
     }
     outputDirPath.value = data.path;
-    try {
-      localStorage.setItem(LAST_EXPORT_DIR_KEY, data.path);
-    } catch (_) {}
+    localStorage.setItem(LAST_EXPORT_DIR_KEY, data.path);
     hideStatus();
   } catch (err) {
     showStatus(`选择文件夹失败: ${err.message}`, "error");
@@ -373,7 +437,7 @@ pickOutputDirBtn.addEventListener("click", async () => {
   }
 });
 
-summaryBtn.addEventListener("click", async () => {
+summaryBtn?.addEventListener("click", async () => {
   if (!currentJobId) {
     showStatus("请先生成预览", "error");
     return;
@@ -422,26 +486,25 @@ summaryBtn.addEventListener("click", async () => {
     const pageN = data.preview_images?.length || 0;
     resultEl.innerHTML = `<p><strong>归总页已生成</strong> — 共 ${data.shot_count} 张画稿，当前预览 ${pageN} 页（含分镜页与归总页）。请核对后导出。</p>${htmlLink}${renderWarnings(data.warnings)}`;
   } catch (err) {
-    showStatus(`请求失败: ${err.message}`, "error");
+    showStatus(`归总页失败: ${err.message}`, "error");
   } finally {
     summaryBtn.disabled = false;
   }
 });
 
-confirmBtn.addEventListener("click", async () => {
+confirmBtn?.addEventListener("click", async () => {
   if (!currentJobId) {
     showStatus("请先生成预览", "error");
     return;
   }
-  const exportDir = outputDirPath.value.trim();
-  if (!exportDir) {
-    showStatus("请填写导出文件夹路径", "error");
-    outputDirPath.focus();
+  const dir = outputDirPath.value.trim();
+  if (!dir) {
+    showStatus("请选择导出文件夹", "error");
     return;
   }
 
   confirmBtn.disabled = true;
-  showStatus("正在导出文件…");
+  showStatus("正在导出…");
 
   try {
     const res = await fetch("/api/confirm", {
@@ -449,8 +512,8 @@ confirmBtn.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         job_id: currentJobId,
-        output_dir: exportDir,
         output_name: outputName.value.trim() || "分镜",
+        output_dir: dir,
       }),
     });
     const data = await parseApiResponse(res);
@@ -458,74 +521,37 @@ confirmBtn.addEventListener("click", async () => {
     if (!data.ok) {
       showStatus(data.error || "导出失败", "error");
       resultEl.classList.remove("hidden");
+      resultEl.className = "result error";
       resultEl.innerHTML = renderWarnings(data.warnings);
       return;
     }
 
-    try {
-      localStorage.setItem(LAST_EXPORT_DIR_KEY, exportDir);
-    } catch (_) {}
+    setWorkflowStep(3);
     hideStatus();
     resultEl.classList.remove("hidden");
     resultEl.className = "result ok";
-    resultEl.innerHTML = `
-      <p><strong>导出成功</strong></p>
-      <p>文件名: <code>${escapeHtml(data.export_filename)}</code></p>
-      <p>路径: <code>${escapeHtml(data.export_path)}</code></p>
-      ${renderWarnings(data.warnings)}
-    `;
+    resultEl.innerHTML = `<p><strong>导出成功</strong></p><p>文件：${escapeHtml(data.export_path || data.export_filename || "")}</p>${renderWarnings(data.warnings)}`;
   } catch (err) {
-    showStatus(`请求失败: ${err.message}`, "error");
+    showStatus(`导出失败: ${err.message}`, "error");
   } finally {
     confirmBtn.disabled = false;
   }
 });
 
-rejectBtn.addEventListener("click", async () => {
-  if (currentJobId) {
-    try {
-      const res = await fetch("/api/reject", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job_id: currentJobId }),
-      });
-      await parseApiResponse(res);
-    } catch (_) {}
+rejectBtn?.addEventListener("click", async () => {
+  if (!currentJobId) return;
+  try {
+    await fetch("/api/reject", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ job_id: currentJobId }),
+    });
+  } catch (_) {
+    /* ignore */
   }
   currentJobId = null;
   previewPanel.classList.add("hidden");
-  previewGrid.innerHTML = "";
-  resultEl.classList.add("hidden");
-  hideStatus();
-  outputName.value = "";
-  outputDirPath.value = "";
   setWorkflowStep(1);
-  document.querySelectorAll(".file-drop").forEach((d) => d.classList.remove("has-file"));
-  document.querySelectorAll(".file-name").forEach((el) => {
-    el.hidden = true;
-    el.textContent = "";
-  });
+  hideStatus();
+  resultEl.classList.add("hidden");
 });
-
-async function checkServer() {
-  if (location.protocol === "file:") {
-    showStatus(
-      "请启动「分镜适配」后访问 http://127.0.0.1:8765 ，不要直接打开本地 HTML 文件",
-      "error"
-    );
-    previewBtn.disabled = true;
-    return;
-  }
-  try {
-    const res = await fetch("/api/health", { signal: AbortSignal.timeout(4000) });
-    if (!res.ok) throw new Error("bad health");
-  } catch (_) {
-    showStatus(
-      "本地服务未运行。请启动「分镜适配」应用，然后用 http://127.0.0.1:8765 打开本页",
-      "error"
-    );
-    previewBtn.disabled = true;
-  }
-}
-
-checkServer();

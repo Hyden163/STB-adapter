@@ -523,6 +523,10 @@ body {
   font-weight: 600;
 }
 
+.hint.is-error {
+  color: var(--danger);
+}
+
 /* File drop — film reel tray */
 .file-drop {
   position: relative;
@@ -815,23 +819,94 @@ body {
   letter-spacing: 0.08em;
 }
 
-.preview-header-meta {
+.material-requirements {
+  margin: -0.35rem 0 1rem;
+}
+
+.material-requirements-lead {
+  margin: 0 0 0.35rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.material-requirements-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.material-requirements-list li {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.material-requirements-list li strong {
+  color: var(--primary-hover);
+  font-weight: 600;
+}
+
+.card-meta > div {
+  min-width: 0;
+}
+
+.card-meta {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 0.5rem 1.25rem;
-  margin-top: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem 1.25rem;
+  margin: 1rem 0 0;
   padding-top: 0.85rem;
   border-top: 1px solid var(--border-input);
   font-size: 0.8rem;
 }
 
+.preview-header-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 0.5rem 1.25rem;
+  margin: 1rem 0 0;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-input);
+  font-size: 0.8rem;
+}
+
+.card-meta dt {
+  display: block;
+  font-weight: 500;
+  font-size: 0.8125rem;
+  color: var(--text);
+  margin: 0;
+}
+
+.card-meta dt .label-en {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  margin-left: 0.35rem;
+}
+
+.card-meta dd {
+  margin: 0.15rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
 .preview-header-meta dt {
+  display: block;
   font-family: var(--font-mono);
   font-size: 0.65rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--accent);
   margin: 0;
+  font-weight: 500;
 }
 
 .preview-header-meta dd {
@@ -986,6 +1061,10 @@ body {
 
 @media (max-width: 520px) {
   .field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .card-meta {
     grid-template-columns: 1fr;
   }
 
