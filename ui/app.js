@@ -24,6 +24,17 @@
   const extractBtn = $("btn-extract");
   const extractDescBtn = $("btn-extract-desc");
   const pasteBtn = $("btn-paste");
+  const stopButtons = {
+    prepare: $("btn-stop-prepare"),
+    correct_check: $("btn-stop-correct-check"),
+    correct_apply: $("btn-stop-correct-apply"),
+    replace: $("btn-stop-run"),
+    sequential: $("btn-stop-insert"),
+    extract: $("btn-stop-extract"),
+    extract_desc: $("btn-stop-extract-desc"),
+    paste: $("btn-stop-paste"),
+  };
+  let activeMode = null;
   const correctResultEl = $("correct-result");
   const correctSummaryEl = $("correct-summary");
   const correctChangesEl = $("correct-changes");
@@ -256,6 +267,16 @@
     extractBtn.disabled = busy;
     extractDescBtn.disabled = busy;
     pasteBtn.disabled = busy;
+    if (busy) {
+      activeMode = mode || null;
+    } else {
+      activeMode = null;
+    }
+    Object.keys(stopButtons).forEach((key) => {
+      const btn = stopButtons[key];
+      if (!btn) return;
+      btn.disabled = !busy || key !== activeMode;
+    });
     if (mode === "prepare") {
       prepareSpinner.hidden = !busy;
       prepareLabel.textContent = busy ? "预备中…" : "开始预备";
@@ -315,6 +336,11 @@
       ...options,
     });
     const data = await res.json().catch(() => ({}));
+    if (data && data.stopped) {
+      const err = new Error("已停止");
+      err.stopped = true;
+      throw err;
+    }
     if (!res.ok) {
       throw new Error(data.error || `请求失败（${res.status}）`);
     }
@@ -423,8 +449,13 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`预备失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`预备失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -464,8 +495,13 @@
           : "检查完成：未发现需要修改的内容。"
       );
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`检查失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`检查失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -499,8 +535,13 @@
       setStatus(data.message || "完成");
       clearCorrectResult();
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`更新失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`更新失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -535,8 +576,13 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`替换失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`替换失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -590,8 +636,13 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`顺序插入失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`顺序插入失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -634,8 +685,13 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`提取失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`提取失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -663,8 +719,13 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`提取描述失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`提取描述失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -693,12 +754,31 @@
       appendLog(data.message || "完成");
       setStatus(data.message || "完成");
     } catch (err) {
-      appendLog(`失败：${err.message}`);
-      setStatus(`粘贴失败：${err.message}`);
+      if (err.stopped) {
+        appendLog("已停止");
+        setStatus("已停止。");
+      } else {
+        appendLog(`失败：${err.message}`);
+        setStatus(`粘贴失败：${err.message}`);
+      }
     } finally {
       setBusy(false);
     }
   }
+
+  async function requestStop() {
+    try {
+      await api("/api/stop", { method: "POST", body: "{}" });
+    } catch (_) {
+      /* stop 接口本身应总是 200；若无 stopped 字段则不会进 stopped 分支 */
+    }
+    setBusy(false);
+    setStatus("已停止。");
+  }
+
+  Object.values(stopButtons).forEach((btn) => {
+    if (btn) btn.addEventListener("click", () => requestStop());
+  });
 
   $("btn-prep-template").addEventListener("click", () => pick("prep_template"));
   $("btn-correct-desc").addEventListener("click", () => pick("correct_desc"));
