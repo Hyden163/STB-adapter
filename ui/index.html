@@ -60,10 +60,13 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-prepare">
-          <span class="btn-label">开始预备</span>
-          <span class="btn-spinner" hidden aria-hidden="true"></span>
-        </button>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-prepare">
+            <span class="btn-label">开始预备</span>
+            <span class="btn-spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-prepare" disabled>停止</button>
+        </div>
         <p class="footnote">会直接改写所选模版：先只留第 1 页再复制够用页数；Shot 按从左到右、从上到下编为 1…N（其它文字与样式不变，新序号沿用原数字字体字号）；多出的格子不改。</p>
       </div>
     </section>
@@ -94,17 +97,23 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-correct-check">
-          <span class="btn-label">开始检查</span>
-          <span class="btn-spinner" hidden aria-hidden="true"></span>
-        </button>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-correct-check">
+            <span class="btn-label">开始检查</span>
+            <span class="btn-spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-correct-check" disabled>停止</button>
+        </div>
         <div id="correct-result" class="correct-result" hidden>
           <p id="correct-summary" class="correct-summary"></p>
           <ul id="correct-changes" class="correct-changes" aria-label="修改对照"></ul>
-          <button type="button" class="btn btn-primary" id="btn-correct-apply" disabled>
-            <span class="btn-label">确认更新文件</span>
-            <span class="btn-spinner" hidden aria-hidden="true"></span>
-          </button>
+          <div class="action-row">
+            <button type="button" class="btn btn-primary" id="btn-correct-apply" disabled>
+              <span class="btn-label">确认更新文件</span>
+              <span class="btn-spinner" hidden aria-hidden="true"></span>
+            </button>
+            <button type="button" class="btn btn-stop" id="btn-stop-correct-apply" disabled>停止</button>
+          </div>
         </div>
         <p class="footnote">使用本机 Qwen2.5-1.5B 校对（配置在 Doc/llm_correct.json，界面无需再填）。只改明显语法/错别字，不改原意；保留「1. 2. 3.…」编号格式。确认后覆盖所选文件。使用前请先双击「启动本地纠错模型.command」，等提示就绪后再点「开始检查」。</p>
       </div>
@@ -173,10 +182,12 @@
             <span class="btn-label">开始替换</span>
             <span class="btn-spinner" hidden aria-hidden="true"></span>
           </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-run" disabled>停止</button>
           <button type="button" class="btn btn-secondary" id="btn-insert">
             <span class="btn-label">顺序插入</span>
             <span class="btn-spinner" hidden aria-hidden="true"></span>
           </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-insert" disabled>停止</button>
         </div>
         <p class="footnote">模版必选；PNG 与分镜描述至少填一个。按 Shot 序号精确匹配，未匹配的槽位保持原样。结果保存为模版同目录「分镜_已替换.key」，原模版不改写。「顺序插入」不看 Shot 序号：选了 PNG 就按文件名顺序（1、2、10）从左到右、从上到下填图片，文字不改；PNG 留空、只选分镜描述时，按描述文件从上到下的顺序填文字，并把框上的 Shot 编号改成该条描述的编号，图片不改。两边都填时只改图片。不够的槽保持原样，同样另存为「分镜_已替换.key」。</p>
       </div>
@@ -262,10 +273,13 @@
       </label>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-extract">
-          <span class="btn-label">开始提取</span>
-          <span class="btn-spinner" hidden aria-hidden="true"></span>
-        </button>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-extract">
+            <span class="btn-label">开始提取</span>
+            <span class="btn-spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-extract" disabled>停止</button>
+        </div>
         <p class="footnote">不改写原 Keynote。按序号提取时文件名保留原序号（如 12.png）。裁切模式会临时导出辅助文件用于计算裁切，用完即删。</p>
       </div>
     </section>
@@ -296,10 +310,13 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-extract-desc">
-          <span class="btn-label">开始提取描述</span>
-          <span class="btn-spinner" hidden aria-hidden="true"></span>
-        </button>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-extract-desc">
+            <span class="btn-label">开始提取描述</span>
+            <span class="btn-spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-extract-desc" disabled>停止</button>
+        </div>
         <p class="footnote">不改写原 Keynote。结果固定保存为应用 Doc 文件夹下的「提取分镜描述.rtf」（已存在则覆盖）；去掉「Shot N:」前缀，保留后文与标点。</p>
       </div>
     </section>
@@ -345,10 +362,13 @@
       </div>
 
       <div class="actions">
-        <button type="button" class="btn btn-primary" id="btn-paste">
-          <span class="btn-label">开始粘贴</span>
-          <span class="btn-spinner" hidden aria-hidden="true"></span>
-        </button>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" id="btn-paste">
+            <span class="btn-label">开始粘贴</span>
+            <span class="btn-spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-stop" id="btn-stop-paste" disabled>停止</button>
+        </div>
         <p class="footnote">按从左到右、从上到下跨页对号（第 1 张→第 1 张）。只处理较少的一边；多出的目标格子保持原样。结果保存为目标同目录「分镜_已粘贴.key」。</p>
       </div>
     </section>

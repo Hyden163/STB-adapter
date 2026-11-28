@@ -380,6 +380,18 @@ body {
   box-shadow: 0 16px 34px rgba(106, 127, 150, 0.34);
 }
 
+.btn-stop {
+  min-width: 88px;
+  padding: 14px 20px;
+  color: var(--blue-deep);
+  background: rgba(231, 238, 244, 0.95);
+  box-shadow: inset 0 0 0 1px rgba(143, 164, 184, 0.35);
+}
+
+.btn-stop:hover:not(:disabled) {
+  background: #d4dee8;
+}
+
 .actions {
   margin-top: 22px;
   display: flex;
