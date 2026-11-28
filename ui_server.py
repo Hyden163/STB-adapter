@@ -260,6 +260,7 @@ def run_correct_preview(path: str) -> dict:
         arg_path = f.name
     worker = (
         "import json,sys;"
+        f"sys.path.insert(0, r'{APP_DIR}');"
         "from pathlib import Path;"
         "import correct_descriptions as c;"
         f"p=json.loads(Path(r'{arg_path}').read_text(encoding='utf-8'));"
