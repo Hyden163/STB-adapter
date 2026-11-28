@@ -1,0 +1,6 @@
+{
+  "api_key": "local",
+  "base_url": "http://127.0.0.1:18780/v1",
+  "model": "/Users/Hyden/Working Space/WB Vibe coding/Matrix/LLM/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+  "_comment": "先双击「启动本地纠错模型.command」。若改用其它 OpenAI 兼容服务，改 base_url / model / api_key 即可。"
+}

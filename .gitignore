@@ -1,0 +1,11 @@
+Doc/baidu_nlp.json
+Doc/llm_correct.json
+.baidu_nlp.json
+Doc/Temp files/
+Doc/PNG/
+Doc/画稿/
+Doc/分镜_已粘贴.key
+__pycache__/
+*.pyc
+.DS_Store
+dist/
