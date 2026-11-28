@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import signal
 import subprocess
 import threading
 from typing import Optional
@@ -39,6 +41,7 @@ def run_cmd(cmd: list[str], mode: str, *, timeout: Optional[float] = None) -> st
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            start_new_session=True,
         )
         proc = _proc
 
@@ -70,7 +73,7 @@ def run_cmd(cmd: list[str], mode: str, *, timeout: Optional[float] = None) -> st
 
 
 def stop_current() -> dict:
-    """终止当前任务。无任务时仍 ok。"""
+    """终止当前任务（含进程组）。无任务时仍 ok。"""
     global _proc, _stopped
     with _lock:
         proc = _proc
@@ -79,11 +82,20 @@ def stop_current() -> dict:
             return {"ok": True, "message": "没有进行中的操作"}
         _stopped = True
     try:
-        proc.terminate()
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                proc.kill()
             proc.wait(timeout=2)
     except Exception:  # noqa: BLE001
         pass

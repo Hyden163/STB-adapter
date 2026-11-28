@@ -35,6 +35,7 @@
     paste: $("btn-stop-paste"),
   };
   let activeMode = null;
+  let busyToken = 0;
   const correctResultEl = $("correct-result");
   const correctSummaryEl = $("correct-summary");
   const correctChangesEl = $("correct-changes");
@@ -268,6 +269,7 @@
     extractDescBtn.disabled = busy;
     pasteBtn.disabled = busy;
     if (busy) {
+      busyToken += 1;
       activeMode = mode || null;
     } else {
       activeMode = null;
@@ -435,6 +437,7 @@
     }
 
     setBusy(true, "prepare");
+    const myToken = busyToken;
     clearLog();
     setStatus("正在预备模版，请稍候（不要关闭 Keynote）…");
     appendLog("开始预备模版");
@@ -457,7 +460,7 @@
         setStatus(`预备失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -469,6 +472,7 @@
     }
 
     setBusy(true, "correct_check");
+    const myToken = busyToken;
     clearLog();
     clearCorrectResult();
     setStatus("正在检查描述，请稍候…");
@@ -503,7 +507,7 @@
         setStatus(`检查失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -518,6 +522,7 @@
     }
 
     setBusy(true, "correct_apply");
+    const myToken = busyToken;
     clearLog();
     setStatus("正在更新分镜描述文件…");
     appendLog("确认更新分镜描述");
@@ -543,7 +548,7 @@
         setStatus(`更新失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -561,6 +566,7 @@
     }
 
     setBusy(true, "replace");
+    const myToken = busyToken;
     clearLog();
     setStatus("正在替换，请稍候（不要关闭 Keynote）…");
     appendLog("开始替换");
@@ -584,7 +590,7 @@
         setStatus(`替换失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -603,6 +609,7 @@
 
     const textOnly = !png;
     setBusy(true, "sequential");
+    const myToken = busyToken;
     clearLog();
     setStatus(
       textOnly
@@ -644,7 +651,7 @@
         setStatus(`顺序插入失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -664,6 +671,7 @@
     }
 
     setBusy(true, "extract");
+    const myToken = busyToken;
     clearLog();
     if (crop) {
       setStatus("正在裁切提取，请稍候（需临时导出辅助文件，不要关闭 Keynote）…");
@@ -693,7 +701,7 @@
         setStatus(`提取失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -705,6 +713,7 @@
     }
 
     setBusy(true, "extract_desc");
+    const myToken = busyToken;
     clearLog();
     setStatus("正在提取分镜描述，请稍候（不要关闭 Keynote）…");
     appendLog("开始提取分镜描述");
@@ -727,7 +736,7 @@
         setStatus(`提取描述失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -740,6 +749,7 @@
     }
 
     setBusy(true, "paste");
+    const myToken = busyToken;
     clearLog();
     setStatus("正在粘贴图片，请稍候（不要关闭 Keynote）…");
     appendLog("开始粘贴图片（含边框）");
@@ -762,7 +772,7 @@
         setStatus(`粘贴失败：${err.message}`);
       }
     } finally {
-      setBusy(false);
+      if (myToken === busyToken) setBusy(false);
     }
   }
 
@@ -772,6 +782,7 @@
     } catch (_) {
       /* stop 接口本身应总是 200；若无 stopped 字段则不会进 stopped 分支 */
     }
+    busyToken += 1;
     setBusy(false);
     setStatus("已停止。");
   }
