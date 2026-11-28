@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -16,6 +17,8 @@ from urllib.parse import urlparse
 
 import correct_descriptions
 import extract_indices
+import job_runner
+from job_runner import JobStopped
 
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
@@ -128,15 +131,10 @@ def run_prepare(template: str, count: int) -> str:
     if not isinstance(count, int) or count < 1:
         raise ValueError(f"分镜图片数量必须是 ≥ 1 的整数：{count}")
 
-    proc = subprocess.run(
+    out = job_runner.run_cmd(
         ["osascript", str(PREPARE_SCRIPT), template, str(count)],
-        capture_output=True,
-        text=True,
+        mode="prepare",
     )
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(err or out or f"退出码 {proc.returncode}")
     return out or "完成。"
 
 
@@ -167,15 +165,10 @@ def run_replace(template: str, png: str, desc: str, mode: str = "match") -> str:
     if mode == "sequential":
         output = str(Path(template).resolve().parent / "分镜_已替换.key")
         cmd.extend([output, "sequential"])
-    proc = subprocess.run(
+    out = job_runner.run_cmd(
         cmd,
-        capture_output=True,
-        text=True,
+        mode="replace" if mode == "match" else "sequential",
     )
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(err or out or f"退出码 {proc.returncode}")
     return out or "完成。"
 
 
@@ -203,7 +196,6 @@ def run_extract(
         cmd = [sys.executable, str(EXTRACT_CROP_PY), str(key_path), str(out_dir)]
         if spec_arg:
             cmd.append(spec_arg)
-        proc = subprocess.run(cmd, capture_output=True, text=True)
     else:
         if not EXTRACT_SCRIPT.is_file():
             raise FileNotFoundError(f"找不到脚本：{EXTRACT_SCRIPT}")
@@ -216,12 +208,8 @@ def run_extract(
         ]
         if spec_arg:
             cmd.append(spec_arg)
-        proc = subprocess.run(cmd, capture_output=True, text=True)
 
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(err or out or f"退出码 {proc.returncode}")
+    out = job_runner.run_cmd(cmd, mode="extract")
     if want is not None:
         scope = f"按序号 {extract_indices.format_index_list(want)}"
         return (out or "完成。") + f"（{scope}）"
@@ -238,15 +226,10 @@ def run_extract_descriptions(keynote: str) -> str:
     DOC_DIR.mkdir(parents=True, exist_ok=True)
     out_path = EXTRACT_DESC_OUT
 
-    proc = subprocess.run(
+    out = job_runner.run_cmd(
         ["osascript", str(EXTRACT_DESC_SCRIPT), str(key_path), str(out_path)],
-        capture_output=True,
-        text=True,
+        mode="extract_desc",
     )
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(err or out or f"退出码 {proc.returncode}")
     return out or "完成。"
 
 
@@ -262,16 +245,32 @@ def run_paste_images(source: str, target: str) -> str:
     if src_path.resolve() == tgt_path.resolve():
         raise ValueError("源文件与目标文件不能是同一个。")
 
-    proc = subprocess.run(
+    out = job_runner.run_cmd(
         ["osascript", str(PASTE_SCRIPT), str(src_path), str(tgt_path)],
-        capture_output=True,
-        text=True,
+        mode="paste",
     )
-    out = (proc.stdout or "").strip()
-    err = (proc.stderr or "").strip()
-    if proc.returncode != 0:
-        raise RuntimeError(err or out or f"退出码 {proc.returncode}")
     return out or "完成。"
+
+
+def run_correct_preview(path: str) -> dict:
+    """在子进程里跑 preview，才能被停止按钮杀掉。"""
+    payload = {"path": path, "doc_dir": str(DOC_DIR)}
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
+        arg_path = f.name
+    worker = (
+        "import json,sys;"
+        "from pathlib import Path;"
+        "import correct_descriptions as c;"
+        f"p=json.loads(Path(r'{arg_path}').read_text(encoding='utf-8'));"
+        "cfg=c.load_config(Path(p['doc_dir']));"
+        "print(json.dumps(c.preview_corrections(p['path'], config=cfg), ensure_ascii=False))"
+    )
+    try:
+        out = job_runner.run_cmd([sys.executable, "-c", worker], mode="correct_check")
+        return json.loads(out)
+    finally:
+        Path(arg_path).unlink(missing_ok=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -336,6 +335,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "无效 JSON"})
             return
 
+        if parsed.path == "/api/stop":
+            self._send(200, job_runner.stop_current())
+            return
+
         if parsed.path == "/api/pick":
             kind = body.get("kind")
             if kind not in {
@@ -365,6 +368,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(f"分镜图片数量无效：{raw_count}") from exc
                 message = run_prepare(body.get("template", ""), count)
                 self._send(200, {"message": message})
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             return
@@ -378,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("mode", "match"),
                 )
                 self._send(200, {"message": message})
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             return
@@ -400,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
                     index_spec,
                 )
                 self._send(200, {"message": message})
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             return
@@ -408,6 +417,8 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 message = run_extract_descriptions(body.get("keynote", ""))
                 self._send(200, {"message": message})
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             return
@@ -419,6 +430,8 @@ class Handler(BaseHTTPRequestHandler):
                     body.get("target", ""),
                 )
                 self._send(200, {"message": message})
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             return
@@ -436,8 +449,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(
                         "本地纠错模型未就绪。请先双击「启动本地纠错模型.command」，等提示就绪后再点「开始检查」。"
                     )
-                result = correct_descriptions.preview_corrections(path, config=cfg)
+                result = run_correct_preview(path)
                 self._send(200, result)
+            except JobStopped:
+                self._send(499, {"error": "已停止", "stopped": True})
             except Exception as exc:  # noqa: BLE001
                 self._send(500, {"error": str(exc)})
             finally:
