@@ -500,7 +500,7 @@ def should_black_placeholder(im: DrawnImage) -> bool:
     """
     if _magnification(im) > _ZOOM_THRESHOLD:
         return True
-    return _axis_tilt_deg(im) > _ROTATION_LIMIT_DEG
+    return _axis_tilt_deg(im) >= _ROTATION_LIMIT_DEG
 
 
 def _clip_oversized_for_slot(
