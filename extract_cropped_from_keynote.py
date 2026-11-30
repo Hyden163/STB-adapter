@@ -914,14 +914,30 @@ end tell
         )
     if not refs:
         raise RuntimeError("Keynote 中没有可导出的分镜画稿（可能都被判成整页背景）。")
-    # 阅读顺序：与槽位排序同一套 Y 容差规则
-    idx = sort_reading_order_indices(
-        [r.cy for r in refs],
-        [r.cx for r in refs],
-        [r.h for r in refs],
-        y_down=True,
-    )
-    return slide_w, slide_h, [refs[i] for i in idx]
+    # 先按页，再在同一页内从上到下、从左到右
+    return slide_w, slide_h, sort_keynote_image_refs_reading_order(refs)
+
+
+def sort_keynote_image_refs_reading_order(
+    refs: list[KeynoteImageRef],
+) -> list[KeynoteImageRef]:
+    """页码升序；同一页内按从上到下、从左到右（Y 容差归行）。"""
+    if len(refs) <= 1:
+        return refs
+    by_page: dict[int, list[KeynoteImageRef]] = {}
+    for r in refs:
+        by_page.setdefault(r.page_num, []).append(r)
+    ordered: list[KeynoteImageRef] = []
+    for page in sorted(by_page):
+        group = by_page[page]
+        idx = sort_reading_order_indices(
+            [r.cy for r in group],
+            [r.cx for r in group],
+            [r.h for r in group],
+            y_down=True,
+        )
+        ordered.extend(group[i] for i in idx)
+    return ordered
 
 
 def _select_keynote_image(page_num: int, image_index: int) -> None:
