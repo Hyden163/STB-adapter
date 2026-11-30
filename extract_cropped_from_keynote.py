@@ -475,6 +475,16 @@ def _rotation_deg(im: DrawnImage) -> float:
     return (a + 180.0) % 360.0 - 180.0
 
 
+def _axis_tilt_deg(im: DrawnImage) -> float:
+    """相对水平/垂直轴的倾斜角（0–45°）。
+
+    Keynote/PDF 里常见 180° 翻转（drawn_w 为负），这仍是轴对齐，可以正常裁切；
+    只有明显斜放才需要黑块占位。
+    """
+    a = abs(_rotation_deg(im)) % 90.0
+    return min(a, 90.0 - a)
+
+
 def _magnification(im: DrawnImage) -> float:
     """整图在页面上的尺寸相对可见裁切框的放大倍数。"""
     img_w = math.hypot(im.drawn_w, im.skew_b)
@@ -484,10 +494,13 @@ def _magnification(im: DrawnImage) -> float:
 
 
 def should_black_placeholder(im: DrawnImage) -> bool:
-    """|旋转| > 45°，或放大 >4 倍 → 黑色占位。"""
+    """放大 >4 倍，或相对轴倾斜 >45° → 黑色占位。
+
+    注意：180° 翻转的倾斜为 0，不会进黑块。
+    """
     if _magnification(im) > _ZOOM_THRESHOLD:
         return True
-    return abs(_rotation_deg(im)) > _ROTATION_LIMIT_DEG
+    return _axis_tilt_deg(im) > _ROTATION_LIMIT_DEG
 
 
 def _clip_oversized_for_slot(
@@ -799,7 +812,7 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
                 elif _magnification(drawn) > _ZOOM_THRESHOLD:
                     reason = f"放大{_magnification(drawn):.1f}x"
                 else:
-                    reason = f"旋转{abs(_rotation_deg(drawn)):.0f}°>45°"
+                    reason = f"倾斜{_axis_tilt_deg(drawn):.0f}°>45°"
                 black_n += 1
                 note = f"黑块占位（{reason}）"
             else:
