@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 DIR="$(pwd)"
 
 echo "正在启动 Keynote Sorter V2 界面…"
-echo "浏览器将打开：http://127.0.0.1:8766/ （含板块六：粘贴图片）"
+echo "浏览器将打开：http://127.0.0.1:8766/ （含板块六：转换分镜排版）"
 echo "关闭本窗口即退出。"
 echo ""
 

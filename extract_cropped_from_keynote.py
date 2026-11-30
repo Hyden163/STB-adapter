@@ -780,7 +780,7 @@ def _run_osascript(source: str) -> str:
 
 
 def _menu_copy_in_keynote() -> None:
-    """点 Keynote「编辑 → 拷贝」（与粘贴板块同一套辅助功能菜单点击）。"""
+    """点 Keynote「编辑 → 拷贝」；菜单失败时改用 ⌘C。"""
     try:
         _run_osascript(
             """
@@ -791,7 +791,11 @@ tell application "System Events"
 		try
 			click menu item "拷贝" of menu "编辑" of menu bar 1
 		on error
-			click menu item "Copy" of menu "Edit" of menu bar 1
+			try
+				click menu item "Copy" of menu "Edit" of menu bar 1
+			on error
+				keystroke "c" using command down
+			end try
 		end try
 	end tell
 end tell
@@ -802,6 +806,47 @@ end tell
             "无法在 Keynote 里执行「拷贝」。请到「系统设置 → 隐私与安全性 → 辅助功能」"
             "允许「终端」或「分镜适配」控制电脑，然后重试。"
         ) from exc
+
+
+def _pasteboard():
+    from AppKit import NSPasteboard
+
+    return NSPasteboard.generalPasteboard()
+
+
+def _wait_pasteboard_change(before: int, timeout_s: float = 3.0) -> bool:
+    """等剪贴板 changeCount 变化（Keynote 写入位图有时比菜单返回更慢）。"""
+    pb = _pasteboard()
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if pb.changeCount() != before:
+            return True
+        time.sleep(0.08)
+    return False
+
+
+def _nsdata_to_pil(data) -> Image.Image:
+    """把 NSData（PNG/TIFF/JPEG/PDF）转成 PIL 图。"""
+    raw = bytes(data)
+    # PDF：Keynote 拷贝群组时有时只给 PDF、不给 PNG
+    if raw[:4] == b"%PDF":
+        try:
+            from AppKit import NSImage
+        except ImportError as exc:
+            raise RuntimeError("无法把剪贴板 PDF 转成图片（缺少 AppKit）。") from exc
+        nsimg = NSImage.alloc().initWithData_(data)
+        if nsimg is None:
+            raise RuntimeError("剪贴板 PDF 无法解析。")
+        tiff = nsimg.TIFFRepresentation()
+        if tiff is None or tiff.length() < 32:
+            raise RuntimeError("PDF 转位图失败。")
+        im = Image.open(io.BytesIO(bytes(tiff)))
+        im.load()
+        return im.convert("RGB")
+
+    im = Image.open(io.BytesIO(raw))
+    im.load()
+    return im.convert("RGB")
 
 
 def trim_frame_border(
@@ -869,30 +914,41 @@ def trim_frame_border(
     return rgb.crop((left, top, right + 1, bottom + 1))
 
 
-def _save_clipboard_png(dest: Path) -> tuple[int, int]:
-    """把剪贴板里的位图存成 PNG（并去掉外框），返回宽高。"""
+def _clipboard_image_data():
+    """从剪贴板取出可用的图片 NSData，以及类型名；失败返回 (None, types)。"""
     try:
-        from AppKit import NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF
+        from AppKit import NSPasteboardTypePNG, NSPasteboardTypeTIFF
     except ImportError as exc:
         raise RuntimeError("本机 Python 缺少 AppKit，无法读取剪贴板图片。") from exc
 
-    pb = NSPasteboard.generalPasteboard()
-    data = pb.dataForType_(NSPasteboardTypePNG)
-    if data is None or data.length() < 32:
-        data = pb.dataForType_(NSPasteboardTypeTIFF)
-    if data is None or data.length() < 32:
-        types = list(pb.types() or [])
+    pb = _pasteboard()
+    types = list(pb.types() or [])
+    candidates = [
+        NSPasteboardTypePNG,
+        "public.png",
+        NSPasteboardTypeTIFF,
+        "public.tiff",
+        "public.jpeg",
+        "public.jpg",
+        "public.pdf",
+        "com.adobe.pdf",
+    ]
+    for typ in candidates:
+        data = pb.dataForType_(typ)
+        if data is not None and data.length() >= 32:
+            return data, typ, types
+    return None, None, types
+
+
+def _save_clipboard_png(dest: Path) -> tuple[int, int]:
+    """把剪贴板里的位图/PDF 存成 PNG（并去掉外框），返回宽高。"""
+    data, _typ, types = _clipboard_image_data()
+    if data is None:
         raise RuntimeError(f"剪贴板里没有图片（types={types}）。")
 
-    tmp = dest.with_suffix(dest.suffix + ".tmp")
-    ok = data.writeToFile_atomically_(str(tmp), True)
-    if not ok:
-        raise RuntimeError(f"无法写入临时文件：{tmp}")
-    im = Image.open(tmp)
-    im.load()
+    im = _nsdata_to_pil(data)
     out = trim_frame_border(im)
     out.save(dest, format="PNG", optimize=True)
-    tmp.unlink(missing_ok=True)
     return out.size
 
 
@@ -1025,15 +1081,46 @@ def _select_keynote_image(ref: KeynoteImageRef) -> None:
         target = f"(group {ref.image_index} of slide {ref.page_num} of theDoc)"
     else:
         target = f"(image {ref.image_index} of slide {ref.page_num} of theDoc)"
+    # 先切到目标页再选中，避免跨页选中偶发失败导致「拷贝」无效、剪贴板被清空
     _run_osascript(
         f'''
 tell application "Keynote"
 	activate
 	set theDoc to front document
+	set current slide of theDoc to slide {ref.page_num} of theDoc
+	delay 0.05
 	set selection of theDoc to {target}
 end tell
 '''
     )
+
+
+def copy_ref_and_save_png(
+    ref: KeynoteImageRef,
+    dest: Path,
+    *,
+    retries: int = 5,
+) -> tuple[int, int]:
+    """选中画稿 → 拷贝 → 等剪贴板就绪 → 存 PNG；失败自动重试。"""
+    last_err: Exception | None = None
+    for attempt in range(1, retries + 1):
+        try:
+            pb = _pasteboard()
+            before = pb.changeCount()
+            _select_keynote_image(ref)
+            time.sleep(0.15 + 0.1 * (attempt - 1))
+            _menu_copy_in_keynote()
+            waited = _wait_pasteboard_change(before, timeout_s=2.0 + attempt)
+            if not waited:
+                # 有时 changeCount 不变但仍有图（极少）；再直接读一次
+                time.sleep(0.3)
+            w, h = _save_clipboard_png(dest)
+            return w, h
+        except Exception as exc:  # noqa: BLE001
+            last_err = exc
+            time.sleep(0.25 * attempt)
+    assert last_err is not None
+    raise last_err
 
 
 def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
@@ -1061,17 +1148,15 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
     for order_i, ref in enumerate(refs, 1):
         if want is not None and order_i not in want:
             continue
-        _select_keynote_image(ref)
-        time.sleep(0.2)
-        _menu_copy_in_keynote()
-        time.sleep(0.25)
         dest = out_dir / f"{order_i}.png"
-        try:
-            w, h = _save_clipboard_png(dest)
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(f"第 {order_i} 张保存失败：{exc}") from exc
-        saved += 1
         kind_label = "群组" if ref.kind == "group" else "图片"
+        try:
+            w, h = copy_ref_and_save_png(ref, dest)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"第 {order_i} 张保存失败（页{ref.page_num}{kind_label}{ref.image_index}）：{exc}"
+            ) from exc
+        saved += 1
         print(
             f"  已保存 {dest.name} ({w}x{h}) [拷贝可见画面 页{ref.page_num}{kind_label}{ref.image_index}]",
             flush=True,

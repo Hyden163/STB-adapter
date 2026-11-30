@@ -309,7 +309,7 @@
     }
     if (mode === "paste") {
       pasteSpinner.hidden = !busy;
-      pasteLabel.textContent = busy ? "粘贴中…" : "开始粘贴";
+      pasteLabel.textContent = busy ? "转换中…" : "开始转换";
     }
     if (!busy) {
       prepareSpinner.hidden = true;
@@ -327,7 +327,7 @@
       insertLabel.textContent = "顺序插入";
       extractLabel.textContent = "开始提取";
       extractDescLabel.textContent = "开始提取描述";
-      pasteLabel.textContent = "开始粘贴";
+      pasteLabel.textContent = "开始转换";
       correctApplyBtn.disabled = !canApplyCorrect;
     }
   }
@@ -751,8 +751,8 @@
     setBusy(true, "paste");
     const myToken = busyToken;
     clearLog();
-    setStatus("正在粘贴图片，请稍候（不要关闭 Keynote）…");
-    appendLog("开始粘贴图片（含边框）");
+    setStatus("正在转换分镜排版，请稍候（不要关闭 Keynote）…");
+    appendLog("开始转换分镜排版（含边框，含合成群组）");
     appendLog(`源：${source}`);
     appendLog(`目标：${target}`);
 
@@ -769,7 +769,7 @@
         setStatus("已停止。");
       } else {
         appendLog(`失败：${err.message}`);
-        setStatus(`粘贴失败：${err.message}`);
+        setStatus(`转换失败：${err.message}`);
       }
     } finally {
       if (myToken === busyToken) setBusy(false);

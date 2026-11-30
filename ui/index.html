@@ -15,7 +15,7 @@
     <header class="hero">
       <p class="brand">Keynote Sorter V2</p>
       <h1>分镜工具</h1>
-      <p class="subtitle">V2：在原有五个板块之外，可用粘贴把源文件图片（含边框）按阅读顺序贴进目标文件。配色与操作方式一致，按卡片右侧「选择」指定文件即可。</p>
+      <p class="subtitle">V2：在原有五个板块之外，可用「转换分镜排版」把源文件画稿（含边框）按阅读顺序贴进目标文件。配色与操作方式一致，按卡片右侧「选择」指定文件即可。</p>
     </header>
 
     <!-- ========== 板块一：预备模版 ========== -->
@@ -321,15 +321,15 @@
       </div>
     </section>
 
-    <!-- ========== 板块六：粘贴图片 ========== -->
+    <!-- ========== 板块六：转换分镜排版 ========== -->
     <section class="panel" aria-labelledby="panel-paste-title">
       <div class="panel-head">
         <p class="panel-kicker">板块六</p>
-        <h2 id="panel-paste-title">粘贴图片</h2>
-        <p class="panel-desc">从源 Keynote 按阅读顺序复制图片（含边框），粘贴到目标 Keynote 对应序号的格子；位置与尺寸用目标格子，排版可不同。</p>
+        <h2 id="panel-paste-title">转换分镜排版</h2>
+        <p class="panel-desc">从源 Keynote 按阅读顺序复制画稿（单张图片与合成群组，含边框），贴进目标 Keynote 对应序号的格子；位置与尺寸用目标格子，用来换排版。</p>
       </div>
 
-      <div class="card-stack" aria-label="粘贴文件选择">
+      <div class="card-stack" aria-label="转换分镜排版文件选择">
         <article class="picker-card">
           <div class="picker-icon blue" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -339,7 +339,7 @@
           </div>
           <div class="picker-body">
             <label for="paste-source-path">源文件</label>
-            <p class="hint">从图里复制的 Keynote（.key，含边框）</p>
+            <p class="hint">当前排版的 Keynote（.key，含边框）</p>
             <input id="paste-source-path" class="path-field" type="text" readonly placeholder="尚未选择" />
           </div>
           <button type="button" class="btn btn-ghost" id="btn-paste-source" data-action="paste_source">选择</button>
@@ -354,7 +354,7 @@
           </div>
           <div class="picker-body">
             <label for="paste-target-path">目标文件</label>
-            <p class="hint">要贴进去的 Keynote 模版（.key，不改写原文件）</p>
+            <p class="hint">要换成的排版模版（.key，不改写原文件）</p>
             <input id="paste-target-path" class="path-field" type="text" readonly placeholder="尚未选择" />
           </div>
           <button type="button" class="btn btn-ghost" id="btn-paste-target" data-action="paste_target">选择</button>
@@ -364,7 +364,7 @@
       <div class="actions">
         <div class="action-row">
           <button type="button" class="btn btn-primary" id="btn-paste">
-            <span class="btn-label">开始粘贴</span>
+            <span class="btn-label">开始转换</span>
             <span class="btn-spinner" hidden aria-hidden="true"></span>
           </button>
           <button type="button" class="btn btn-stop" id="btn-stop-paste" disabled>停止</button>

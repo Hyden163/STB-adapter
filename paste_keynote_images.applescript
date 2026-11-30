@@ -1,4 +1,4 @@
--- 按阅读顺序（左→右、上→下，跨页累计）把源 Keynote 的图片（含边框）
+-- 按阅读顺序（左→右、上→下，跨页累计）把源 Keynote 的画稿（顶层图片 + 合成群组，含边框）
 -- 粘贴到目标 Keynote 对应序号的格子里：保留源图与边框，位置/尺寸用目标格子。
 -- 结果另存为「分镜_已粘贴.key」，不改写源文件与原目标文件。
 --
@@ -118,21 +118,26 @@ on pasteWithPaths(sourcePath, targetPath, outputPath)
 		set pairCount to sourceCount
 		if targetCount < pairCount then set pairCount to targetCount
 		
-		-- 从前到后：先拷贝粘贴成功，再删旧图；新图严格套进目标格子位置/大小
+		-- 从前到后：先拷贝粘贴成功，再删旧格；新对象严格套进目标格子位置/大小
+		-- 源/目标格子均可为顶层图片或合成群组（群组整组拷贝）
 		repeat with pairI from 1 to pairCount
 			set srcMeta to item pairI of srcSlots
 			set tgtMeta to item pairI of tgtSlots
 			
 			set srcPage to item 1 of srcMeta
-			set srcIdx to item 2 of srcMeta
+			set srcKind to item 2 of srcMeta as text
+			set srcIdx to item 3 of srcMeta
 			set tgtPage to item 1 of tgtMeta
-			set oldX to item 3 of tgtMeta
-			set oldY to item 4 of tgtMeta
-			set oldW to item 5 of tgtMeta
-			set oldH to item 6 of tgtMeta
+			set oldX to item 4 of tgtMeta
+			set oldY to item 5 of tgtMeta
+			set oldW to item 6 of tgtMeta
+			set oldH to item 7 of tgtMeta
 			
 			-- 每次重新取 slide，避免引用过期；属性一律写全路径（防 Keynote 串到前台文档）
-			set tgtImg to my findImageNearPosition(slide tgtPage of outDoc, oldX, oldY, oldW, oldH)
+			-- 先赋给变量再传给 handler，避免 my foo(slide … of …, …) 解析失败
+			set srcSlide to slide srcPage of srcDoc
+			set tgtSlide to slide tgtPage of outDoc
+			set tgtImg to my findSlotItemNearPosition(tgtSlide, oldX, oldY, oldW, oldH)
 			try
 				set pNow to position of tgtImg
 				set oldX to item 1 of pNow as number
@@ -141,47 +146,64 @@ on pasteWithPaths(sourcePath, targetPath, outputPath)
 				set oldH to height of tgtImg as number
 			end try
 			
-			-- 1) 切到源窗口 → 选中源图 → 拷贝
+			-- 1) 切到源窗口 → 选中源图/群组 → 拷贝
 			my raiseKeynoteWindow(srcNameWanted)
-			set selection of srcDoc to (image srcIdx of slide srcPage of srcDoc)
+			if srcKind is "group" then
+				set selection of srcDoc to (group srcIdx of srcSlide)
+			else
+				set selection of srcDoc to (image srcIdx of srcSlide)
+			end if
 			delay 0.2
 			my menuCopy()
 			delay 0.25
 			
-			-- 2) 切到目标窗口 → 选中目标页 → 粘贴（先不删旧图）
+			-- 2) 切到目标窗口 → 选中目标页 → 粘贴（先不删旧格）
 			my raiseKeynoteWindow(outNameWanted)
-			set selection of outDoc to (slide tgtPage of outDoc)
+			set selection of outDoc to tgtSlide
 			delay 0.2
-			set countBefore to count of images of slide tgtPage of outDoc
+			set imgBefore to count of images of tgtSlide
+			set grpBefore to 0
+			try
+				set grpBefore to count of groups of tgtSlide
+			end try
 			my menuPaste()
 			delay 0.55
 			
-			set countAfter to count of images of slide tgtPage of outDoc
-			if countAfter is not equal to (countBefore + 1) then
-				-- 再试一次粘贴
+			set pasteInfo to my detectPastedItem(tgtSlide, imgBefore, grpBefore)
+			if pasteInfo is missing value then
 				my menuPaste()
 				delay 0.7
-				set countAfter to count of images of slide tgtPage of outDoc
+				set pasteInfo to my detectPastedItem(tgtSlide, imgBefore, grpBefore)
 			end if
-			if countAfter is not equal to (countBefore + 1) then
-				error "第 " & pairI & " 张粘贴失败：目标第 " & tgtPage & " 页图片数从 " & countBefore & " 变为 " & countAfter & "（应为 +1）。请确认已允许「辅助功能」控制 Keynote，并关掉多余 Keynote 窗口后重试。"
+			if pasteInfo is missing value then
+				set imgAfter to count of images of tgtSlide
+				set grpAfter to 0
+				try
+					set grpAfter to count of groups of tgtSlide
+				end try
+				error "第 " & pairI & " 张转换失败：目标第 " & tgtPage & " 页图片 " & imgBefore & "→" & imgAfter & "、群组 " & grpBefore & "→" & grpAfter & "（应为图片或群组 +1）。请确认已允许「辅助功能」控制 Keynote，并关掉多余 Keynote 窗口后重试。"
 			end if
 			
-			-- 新图取该页最后一张；先按目标格子位置/宽高套紧，再删旧图
-			set newImg to image countAfter of slide tgtPage of outDoc
+			-- 新对象：图片取末张，或群组取末组；先套进目标格子，再删旧格
+			set newKind to item 1 of pasteInfo as text
+			if newKind is "group" then
+				set newImg to group (item 2 of pasteInfo) of tgtSlide
+			else
+				set newImg to image (item 2 of pasteInfo) of tgtSlide
+			end if
 			my fitImageToTargetSlot(newImg, oldX, oldY, oldW, oldH)
 			
 			try
 				delete tgtImg
 			on error
-				my deleteOtherImageNearSlot(slide tgtPage of outDoc, newImg, oldX, oldY, oldW, oldH)
+				my deleteOtherSlotNearSlot(tgtSlide, newImg, oldX, oldY, oldW, oldH)
 			end try
 			delay 0.08
 			-- 删除后可能被微调：再强制套一次目标位置与大小
 			try
 				my fitImageToTargetSlot(newImg, oldX, oldY, oldW, oldH)
 			on error
-				set newImg to my findImageNearPosition(slide tgtPage of outDoc, oldX, oldY, oldW, oldH)
+				set newImg to my findSlotItemNearPosition(tgtSlide, oldX, oldY, oldW, oldH)
 				my fitImageToTargetSlot(newImg, oldX, oldY, oldW, oldH)
 			end try
 			
@@ -204,7 +226,7 @@ on pasteWithPaths(sourcePath, targetPath, outputPath)
 		error "原目标文件在运行中被改动了（不应发生）。请检查 Keynote 是否自动保存了目标文件。"
 	end if
 	
-	return "完成：已粘贴 " & pastedCount & " 张（源 " & sourceCount & " 张，目标 " & targetCount & " 张）。结果：" & outputPath
+	return "完成：已转换 " & pastedCount & " 张（源 " & sourceCount & " 张，目标 " & targetCount & " 张）。结果：" & outputPath
 end pasteWithPaths
 
 on menuCopy()
@@ -288,7 +310,8 @@ on waitFrontDocument()
 	end tell
 end waitFrontDocument
 
--- 返回 {{pageNum, imgIndex, x, y, w, h}, ...} 跨页阅读顺序
+-- 返回 {{pageNum, kind, idx, x, y, w, h}, ...} 跨页阅读顺序
+-- kind 为 "image" 或 "group"；群组按整格画稿计入，与顶层图片一起排序
 on collectOrderedImageSlots(theDoc)
 	set slots to {}
 	tell application "Keynote"
@@ -303,17 +326,48 @@ on collectOrderedImageSlots(theDoc)
 				set h to height of img as number
 				set cx to (item 1 of p as number) + w / 2
 				set cy to (item 2 of p as number) + h / 2
-				set end of metaList to {cx, cy, i, (item 1 of p as number), (item 2 of p as number), w, h}
+				set end of metaList to {cx, cy, "image", i, (item 1 of p as number), (item 2 of p as number), w, h}
+			end repeat
+			set groupCount to 0
+			try
+				set groupCount to count of groups of theSlide
+			end try
+			repeat with gi from 1 to groupCount
+				set g to group gi of theSlide
+				set p to position of g
+				set w to width of g as number
+				set h to height of g as number
+				set cx to (item 1 of p as number) + w / 2
+				set cy to (item 2 of p as number) + h / 2
+				set end of metaList to {cx, cy, "group", gi, (item 1 of p as number), (item 2 of p as number), w, h}
 			end repeat
 			set metaList to my sortMetaByReadingOrder(metaList)
 			repeat with slot from 1 to (count of metaList)
 				set m to item slot of metaList
-				set end of slots to {pageNum, item 3 of m, item 4 of m, item 5 of m, item 6 of m, item 7 of m}
+				set end of slots to {pageNum, item 3 of m, item 4 of m, item 5 of m, item 6 of m, item 7 of m, item 8 of m}
 			end repeat
 		end repeat
 	end tell
 	return slots
 end collectOrderedImageSlots
+
+-- 粘贴后：图片或群组数量 +1 即视为成功；返回 {kind, index}，失败返回 missing value
+on detectPastedItem(theSlide, imgBefore, grpBefore)
+	tell application "Keynote"
+		set imgAfter to count of images of theSlide
+		set grpAfter to 0
+		try
+			set grpAfter to count of groups of theSlide
+		end try
+		if imgAfter is equal to (imgBefore + 1) then
+			return {"image", imgAfter}
+		end if
+		if grpAfter is equal to (grpBefore + 1) then
+			return {"group", grpAfter}
+		end if
+	end tell
+	return missing value
+end detectPastedItem
 
 on fitImageToTargetSlot(theImg, slotX, slotY, slotW, slotH)
 	-- 严格按目标格子复刻：位置 + 宽高（与板块三替换图同一套做法）
@@ -337,7 +391,7 @@ on fitImageToTargetSlot(theImg, slotX, slotY, slotW, slotH)
 	end tell
 end fitImageToTargetSlot
 
-on deleteOtherImageNearSlot(theSlide, keepImg, slotX, slotY, slotW, slotH)
+on deleteOtherSlotNearSlot(theSlide, keepImg, slotX, slotY, slotW, slotH)
 	tell application "Keynote"
 		set keepPos to position of keepImg
 		set keepCX to (item 1 of keepPos as number) + (width of keepImg as number) / 2
@@ -366,13 +420,42 @@ on deleteOtherImageNearSlot(theSlide, keepImg, slotX, slotY, slotW, slotH)
 				end if
 			end try
 		end repeat
+		set groupCount to 0
+		try
+			set groupCount to count of groups of theSlide
+		end try
+		repeat with gi from groupCount to 1 by -1
+			set g to group gi of theSlide
+			try
+				set p to position of g
+				set w to width of g as number
+				set h to height of g as number
+				set cx to (item 1 of p as number) + w / 2
+				set cy to (item 2 of p as number) + h / 2
+				set dx to cx - targetCX
+				set dy to cy - targetCY
+				set dist to dx * dx + dy * dy
+				set dxk to cx - keepCX
+				set dyk to cy - keepCY
+				set distKeep to dxk * dxk + dyk * dyk
+				if dist < 400 and distKeep > 1 then
+					delete g
+					return
+				end if
+			end try
+		end repeat
 	end tell
-end deleteOtherImageNearSlot
+end deleteOtherSlotNearSlot
 
-on findImageNearPosition(theSlide, oldX, oldY, oldW, oldH)
+on findSlotItemNearPosition(theSlide, oldX, oldY, oldW, oldH)
 	tell application "Keynote"
 		set imgCount to count of images of theSlide
-		if imgCount < 1 then error "目标页没有可替换的图片。"
+		set groupCount to 0
+		try
+			set groupCount to count of groups of theSlide
+		end try
+		if (imgCount + groupCount) < 1 then error "目标页没有可替换的图片或群组。"
+		set bestKind to "image"
 		set bestIdx to 1
 		set bestDist to 1.0E+9
 		set targetCX to oldX + oldW / 2
@@ -389,45 +472,32 @@ on findImageNearPosition(theSlide, oldX, oldY, oldW, oldH)
 			set dist to dx * dx + dy * dy
 			if dist < bestDist then
 				set bestDist to dist
+				set bestKind to "image"
 				set bestIdx to i
 			end if
 		end repeat
-		return image bestIdx of theSlide
-	end tell
-end findImageNearPosition
-
-on findPastedImage(theSlide, oldX, oldY, oldW, oldH)
-	tell application "Keynote"
-		set imgCount to count of images of theSlide
-		if imgCount < 1 then error "粘贴后目标页没有图片。"
-		-- 优先：仍接近原格子中心的图（刚贴上可能偏一点）
-		set bestIdx to imgCount
-		set bestDist to 1.0E+9
-		set targetCX to oldX + oldW / 2
-		set targetCY to oldY + oldH / 2
-		repeat with i from 1 to imgCount
-			set img to image i of theSlide
-			set p to position of img
-			set w to width of img as number
-			set h to height of img as number
+		repeat with gi from 1 to groupCount
+			set g to group gi of theSlide
+			set p to position of g
+			set w to width of g as number
+			set h to height of g as number
 			set cx to (item 1 of p as number) + w / 2
 			set cy to (item 2 of p as number) + h / 2
 			set dx to cx - targetCX
 			set dy to cy - targetCY
 			set dist to dx * dx + dy * dy
-			-- 也偏好「尺寸尚未改成目标」或「刚出现在末尾」的图；以距离为主
 			if dist < bestDist then
 				set bestDist to dist
-				set bestIdx to i
+				set bestKind to "group"
+				set bestIdx to gi
 			end if
 		end repeat
-		-- 若所有图都离原格子很远，取最后一张（duplicate/paste 常见）
-		if bestDist > 250000 then
-			set bestIdx to imgCount
+		if bestKind is "group" then
+			return group bestIdx of theSlide
 		end if
 		return image bestIdx of theSlide
 	end tell
-end findPastedImage
+end findSlotItemNearPosition
 
 on sortMetaByReadingOrder(metaList)
 	-- 同行 Y 容差 40pt：容差内视为同一行，按从左到右
