@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PIL import Image
@@ -501,6 +501,20 @@ def _clip_oversized_for_slot(
     return clip_area > 2.5 * slot_area
 
 
+def apply_slot_clip(
+    im: DrawnImage, slot: KeynoteSlot, slide_w: float, slide_h: float
+) -> DrawnImage:
+    """用 Keynote 格子尺寸覆盖 PDF 裁切框。
+
+    Keynote 导出的 PDF 里，有些图会带上整页裁切框；按整页去裁会得到完整原图。
+    格子宽高才是幻灯片上看得见的画面。
+    """
+    sx, sy, sw, sh = _slot_rect_pdf(
+        slot, im.page_width, im.page_height, slide_w, slide_h
+    )
+    return replace(im, clip_x=sx, clip_y=sy, clip_w=sw, clip_h=sh)
+
+
 def _normal_match_quality(
     im: DrawnImage, slot: KeynoteSlot, slide_w: float, slide_h: float
 ) -> tuple[bool, float]:
@@ -768,6 +782,10 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
         for order_i, (slot, drawn) in enumerate(zip(slots, ordered), 1):
             if want is not None and order_i not in want:
                 continue
+
+            # 始终用 Keynote 格子作可见裁切框，避免 PDF 整页 clip 导致「未裁切」
+            if drawn is not None:
+                drawn = apply_slot_clip(drawn, slot, slide_w, slide_h)
 
             use_black = drawn is None or should_black_placeholder(drawn)
             if use_black:
