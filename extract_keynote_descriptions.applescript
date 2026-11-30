@@ -1,11 +1,17 @@
 -- 从分镜 Keynote 按从左到右、从上到下跨页读取文本框，
--- 去掉「Shot N:」/「Shot N：」前缀，保留后文（含标点），
--- 写成编号列表 RTF（不改写源 .key）。
+-- 镜头号保留 2、2A、32_1 这种写法，写成「2A. 描述」（不改写源 .key）。
 --
 -- 用法：
 --   osascript extract_keynote_descriptions.applescript "/path/to/Summery.key" "/path/to/提取分镜描述.rtf"
+-- 输出默认与 .key 放在同一目录。
 
 on run argv
+	if (count of argv) > 0 and (item 1 of argv as text) is "--parse" then
+		if (count of argv) < 2 then error "请传入要解析的文本。"
+		set parts to extractShotParts(item 2 of argv as text)
+		if parts is missing value then return "MISSING"
+		return (item 1 of parts as text) & tab & (item 2 of parts as text)
+	end if
 	if (count of argv) < 2 then
 		error "请传入：.key 文件路径、输出 .rtf 路径。"
 	end if
@@ -18,6 +24,7 @@ on extractDescriptions(keyPath, outRtfPath)
 	
 	do shell script "test -f " & quoted form of keyPath
 	
+	set descLabelList to {}
 	set descList to {}
 	
 	tell application "Keynote"
@@ -75,9 +82,10 @@ on extractDescriptions(keyPath, outRtfPath)
 				on error
 					set shapeContent to ""
 				end try
-				set bodyText to my extractShotBody(shapeContent)
-				if bodyText is not missing value then
-					set end of descList to bodyText
+				set parts to my extractShotParts(shapeContent)
+				if parts is not missing value then
+					set end of descLabelList to item 1 of parts
+					set end of descList to item 2 of parts
 				end if
 			end repeat
 		end repeat
@@ -95,7 +103,13 @@ on extractDescriptions(keyPath, outRtfPath)
 	
 	set textContent to ""
 	repeat with i from 1 to descCount
-		set textContent to textContent & i & ". " & (item i of descList as text) & linefeed
+		set labelText to item i of descLabelList as text
+		set bodyText to item i of descList as text
+		if bodyText is "" then
+			set textContent to textContent & labelText & "." & linefeed
+		else
+			set textContent to textContent & labelText & ". " & bodyText & linefeed
+		end if
 	end repeat
 	do shell script "printf %s " & quoted form of textContent & " > " & quoted form of tmpTxt
 	do shell script "textutil -convert rtf -output " & quoted form of tmpRtf & " " & quoted form of tmpTxt
@@ -107,8 +121,8 @@ on extractDescriptions(keyPath, outRtfPath)
 	return "完成：已提取 " & descCount & " 条分镜描述 → " & outRtfPath
 end extractDescriptions
 
--- 找到 Shot + 数字后，跳过空白与 :/：，返回后文；找不到 Shot 序号则 missing value
-on extractShotBody(shapeContent)
+-- 读出 Shot 后的镜头号（2、2A、32_1）和冒号后的描述。找不到则 missing value。
+on extractShotParts(shapeContent)
 	set shapeContent to shapeContent as text
 	set shotPos to offset of "Shot" in shapeContent
 	if shotPos is 0 then return missing value
@@ -129,7 +143,7 @@ on extractShotBody(shapeContent)
 	set digitEnd to i - 1
 	repeat while i ≤ contentLen
 		set c to character i of shapeContent
-		if c is in {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"} then
+		if my isDigit(c) then
 			set digitEnd to i
 			set i to i + 1
 		else
@@ -138,8 +152,73 @@ on extractShotBody(shapeContent)
 	end repeat
 	if digitEnd < digitStart then return missing value
 	
-	-- 跳过数字后的空白与冒号
-	set i to digitEnd + 1
+	set labelText to text digitStart thru digitEnd of shapeContent
+	if i ≤ contentLen and (character i of shapeContent) is "_" then
+		set j to i + 1
+		set subEnd to i
+		set sawDigit to false
+		repeat while j ≤ contentLen
+			set c to character j of shapeContent
+			if my isDigit(c) then
+				set sawDigit to true
+				set subEnd to j
+				set j to j + 1
+			else
+				exit repeat
+			end if
+		end repeat
+		if sawDigit then
+			set labelText to labelText & (text i thru subEnd of shapeContent)
+			set i to j
+		end if
+	else if i ≤ contentLen and my isLetter(character i of shapeContent) then
+		set letterStart to i
+		repeat while i ≤ contentLen
+			set c to character i of shapeContent
+			if my isLetter(c) then
+				set i to i + 1
+			else
+				exit repeat
+			end if
+		end repeat
+		set labelText to labelText & (text letterStart thru (i - 1) of shapeContent)
+	else
+		set j to i
+		repeat while j ≤ contentLen
+			set c to character j of shapeContent
+			if c is space or c is tab then
+				set j to j + 1
+			else
+				exit repeat
+			end if
+		end repeat
+		if j ≤ contentLen and my isLetter(character j of shapeContent) then
+			set letterStart to j
+			set k to j
+			repeat while k ≤ contentLen
+				set c to character k of shapeContent
+				if my isLetter(c) then
+					set k to k + 1
+				else
+					exit repeat
+				end if
+			end repeat
+			set m to k
+			repeat while m ≤ contentLen
+				set c to character m of shapeContent
+				if c is space or c is tab then
+					set m to m + 1
+				else
+					exit repeat
+				end if
+			end repeat
+			if m ≤ contentLen and ((character m of shapeContent) is ":" or (character m of shapeContent) is "：") then
+				set labelText to labelText & (text letterStart thru (k - 1) of shapeContent)
+				set i to k
+			end if
+		end if
+	end if
+	
 	repeat while i ≤ contentLen
 		set c to character i of shapeContent
 		if c is space or c is tab or c is ":" or c is "：" then
@@ -149,9 +228,18 @@ on extractShotBody(shapeContent)
 		end if
 	end repeat
 	
-	if i > contentLen then return ""
-	return text i thru contentLen of shapeContent
-end extractShotBody
+	set bodyText to ""
+	if i ≤ contentLen then set bodyText to text i thru contentLen of shapeContent
+	return {labelText, bodyText}
+end extractShotParts
+
+on isDigit(c)
+	return c is in {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
+end isDigit
+
+on isLetter(c)
+	return c is in {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"}
+end isLetter
 
 on sortMetaByReadingOrder(metaList)
 	-- 同行 Y 容差 40pt：容差内视为同一行，按从左到右

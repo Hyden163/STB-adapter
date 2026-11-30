@@ -19,6 +19,10 @@
   const prepareBtn = $("btn-prepare");
   const correctCheckBtn = $("btn-correct-check");
   const correctApplyBtn = $("btn-correct-apply");
+  const organizeLabelEl = $("organize-label");
+  const organizeTextEl = $("organize-text");
+  const organizeExistingEl = $("organize-existing");
+  const organizeSaveBtn = $("btn-organize-save");
   const runBtn = $("btn-run");
   const insertBtn = $("btn-insert");
   const extractBtn = $("btn-extract");
@@ -62,6 +66,14 @@
   const extractScopeRange = $("extract-scope-range");
   let pendingCorrect = null;
   let canApplyCorrect = false;
+  let organizeLookupToken = 0;
+  let dictationHintShown = false;
+  let filledFor = "";
+  let caretPlacedByUser = false;
+  let userSelected = false;
+  let savedCaret = 0;
+  const organizeTemplateFlag = "keynote-sorter-v2-organize-template";
+  const shotLabelPattern = /^(\d+)(?:_(\d+)|([A-Za-z]))?$/;
 
   const pickLabels = {
     prep_template: "模版文件",
@@ -226,12 +238,12 @@
     correctChangesEl.innerHTML = "";
     const changes = data.changes || [];
     if (!changes.length) {
-      correctSummaryEl.textContent = `已检查 ${data.total || 0} 条，未发现需要修改的内容。`;
+      correctSummaryEl.textContent = `已检查文件里的 ${data.total || 0} 条，没有需要改的地方。`;
       canApplyCorrect = false;
       correctApplyBtn.disabled = true;
       return;
     }
-    correctSummaryEl.textContent = `已检查 ${data.total || 0} 条，发现 ${changes.length} 处修改：`;
+    correctSummaryEl.textContent = `已检查文件里的 ${data.total || 0} 条，发现 ${changes.length} 处要改：`;
     for (const row of changes) {
       const li = document.createElement("li");
       li.className = "correct-change-item";
@@ -261,6 +273,7 @@
 
   function setBusy(busy, mode) {
     prepareBtn.disabled = busy;
+    organizeSaveBtn.disabled = busy;
     correctCheckBtn.disabled = busy;
     correctApplyBtn.disabled = busy || !canApplyCorrect;
     runBtn.disabled = busy;
@@ -370,7 +383,11 @@
       });
       if (data.path) {
         fields[kind].value = data.path;
-        if (kind === "correct_desc") clearCorrectResult();
+        if (kind === "correct_desc") {
+          clearCorrectResult();
+          filledFor = "";
+          lookupOrganizeLabel();
+        }
         persist();
         setStatus(`已选择：${data.path}`);
       } else {
@@ -390,7 +407,11 @@
       if (!fields.template.value && data.template) fields.template.value = data.template;
       if (!fields.png.value && data.png) fields.png.value = data.png;
       if (!fields.desc.value && data.desc) fields.desc.value = data.desc;
-      if (!fields.correct_desc.value && data.correct_desc) {
+      if (data.organize_desc && !localStorage.getItem(organizeTemplateFlag)) {
+        fields.correct_desc.value = data.organize_desc;
+        localStorage.setItem(organizeTemplateFlag, "1");
+        persist();
+      } else if (!fields.correct_desc.value && data.correct_desc) {
         fields.correct_desc.value = data.correct_desc;
       }
       if (!fields.keynote.value && data.keynote) fields.keynote.value = data.keynote;
@@ -475,9 +496,24 @@
     const myToken = busyToken;
     clearLog();
     clearCorrectResult();
-    setStatus("正在检查描述，请稍候…");
-    appendLog("开始检查分镜描述");
+    setStatus("正在检查文件里的每一条，请稍候…");
+    appendLog("开始检查分镜描述文件");
     appendLog(`文件：${path}`);
+    const progressTimer = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/correct-desc/progress");
+        const data = await res.json();
+        if (!data || !data.total) return;
+        if (data.done >= data.total) {
+          setStatus("正在整理检查结果…");
+          return;
+        }
+        const labelBit = data.label ? `（镜头 ${data.label}）` : "";
+        setStatus(`正在检查文件，第 ${data.done + 1}/${data.total} 条${labelBit}…`);
+      } catch (_err) {
+        /* 进度读不到时，保持上一句状态 */
+      }
+    }, 1000);
 
     try {
       const data = await api("/api/correct-desc/preview", {
@@ -486,7 +522,7 @@
       });
       renderCorrectResult(data);
       const n = data.change_count || 0;
-      appendLog(`共 ${data.total || 0} 条，需修改 ${n} 条`);
+      appendLog(`共 ${data.total || 0} 条，需修改 ${n} 处`);
       for (const row of data.changes || []) {
         appendLog(`#${row.index}`);
         appendLog(`  原：${row.original}`);
@@ -495,8 +531,8 @@
       }
       setStatus(
         n
-          ? `检查完成：发现 ${n} 处修改，请核对后确认更新。`
-          : "检查完成：未发现需要修改的内容。"
+          ? `检查完成：文件里有 ${n} 处要改，请核对后确认更新。`
+          : "检查完成：文件里没有需要改的地方。"
       );
     } catch (err) {
       if (err.stopped) {
@@ -507,6 +543,7 @@
         setStatus(`检查失败：${err.message}`);
       }
     } finally {
+      window.clearInterval(progressTimer);
       if (myToken === busyToken) setBusy(false);
     }
   }
@@ -718,7 +755,9 @@
     setStatus("正在提取分镜描述，请稍候（不要关闭 Keynote）…");
     appendLog("开始提取分镜描述");
     appendLog(`分镜：${keynote}`);
-    appendLog("输出：Doc/提取分镜描述.rtf");
+    const slash = keynote.lastIndexOf("/");
+    const outPath = `${slash >= 0 ? keynote.slice(0, slash) : "."}/提取分镜描述.rtf`;
+    appendLog(`输出：${outPath}`);
 
     try {
       const data = await api("/api/extract-desc", {
@@ -792,6 +831,108 @@
   });
 
   $("btn-prep-template").addEventListener("click", () => pick("prep_template"));
+
+  function resetCaretToEnd() {
+    caretPlacedByUser = false;
+    userSelected = false;
+    savedCaret = organizeTextEl.value.length;
+    organizeTextEl.setSelectionRange(savedCaret, savedCaret);
+  }
+
+  function insertVoiceAtPoint(text) {
+    const value = organizeTextEl.value;
+    const pos = caretPlacedByUser
+      ? Math.max(0, Math.min(savedCaret, value.length))
+      : value.length;
+    organizeTextEl.value = value.slice(0, pos) + text + value.slice(pos);
+    savedCaret = pos + text.length;
+    caretPlacedByUser = true;
+    userSelected = false;
+    organizeTextEl.setSelectionRange(savedCaret, savedCaret);
+  }
+
+  function rememberCaretFromPointer() {
+    caretPlacedByUser = true;
+    savedCaret = organizeTextEl.selectionStart;
+    userSelected = organizeTextEl.selectionEnd > organizeTextEl.selectionStart;
+  }
+
+  async function lookupOrganizeLabel() {
+    const path = fields.correct_desc.value.trim();
+    const label = organizeLabelEl.value.trim();
+    const token = ++organizeLookupToken;
+    if (!path || !label || !shotLabelPattern.test(label)) {
+      if (!label) {
+        organizeExistingEl.textContent = "先填镜头号，这里会显示文件里现在的描述。";
+        organizeTextEl.value = "";
+        filledFor = "";
+        resetCaretToEnd();
+      }
+      return;
+    }
+    try {
+      const data = await api("/api/organize-desc/lookup", {
+        method: "POST",
+        body: JSON.stringify({ path, label }),
+      });
+      if (token !== organizeLookupToken) return;
+      const key = `${path}\n${data.label}`;
+      if (data.found) {
+        organizeExistingEl.textContent = `现有 ${data.label}：${data.text}`;
+        if (filledFor !== key) {
+          organizeTextEl.value = data.text || "";
+          resetCaretToEnd();
+        }
+      } else {
+        organizeExistingEl.textContent = `文件里还没有镜头 ${data.label}。更新时会按顺序新加一条。`;
+        if (filledFor !== key) {
+          organizeTextEl.value = "";
+          resetCaretToEnd();
+        }
+      }
+      filledFor = key;
+    } catch (err) {
+      if (token !== organizeLookupToken) return;
+      organizeExistingEl.textContent = err.message;
+    }
+  }
+
+  async function saveOrganize() {
+    const path = fields.correct_desc.value.trim();
+    const label = organizeLabelEl.value.trim();
+    const text = organizeTextEl.value.trim();
+    if (!path) {
+      setStatus("请先选择分镜描述文件。");
+      return;
+    }
+    if (!shotLabelPattern.test(label)) {
+      setStatus("镜头号请写成 32、32A 或 32_1 这种形式。");
+      return;
+    }
+    if (!text) {
+      setStatus("请先听写或填写这一镜的描述。");
+      return;
+    }
+    organizeLookupToken += 1;
+    organizeSaveBtn.disabled = true;
+    setStatus("正在写入这一条描述…");
+    try {
+      const data = await api("/api/organize-desc/update", {
+        method: "POST",
+        body: JSON.stringify({ path, label, text }),
+      });
+      organizeExistingEl.textContent = `现有 ${data.label}：${data.text}`;
+      organizeTextEl.value = data.text || text;
+      appendLog(data.message || "已更新描述");
+      appendLog(`文件：${path}`);
+      setStatus(data.message || "已更新描述");
+    } catch (err) {
+      setStatus(`更新失败：${err.message}`);
+    } finally {
+      organizeSaveBtn.disabled = false;
+    }
+  }
+
   $("btn-correct-desc").addEventListener("click", () => pick("correct_desc"));
   $("btn-template").addEventListener("click", () => pick("template"));
   $("btn-png").addEventListener("click", () => pick("png"));
@@ -802,6 +943,55 @@
   $("btn-paste-source").addEventListener("click", () => pick("paste_source"));
   $("btn-paste-target").addEventListener("click", () => pick("paste_target"));
   prepareBtn.addEventListener("click", runPrepare);
+  organizeTextEl.addEventListener("pointerdown", () => {
+    caretPlacedByUser = true;
+  });
+  organizeTextEl.addEventListener("mouseup", () => {
+    window.setTimeout(rememberCaretFromPointer, 0);
+  });
+  organizeTextEl.addEventListener("keyup", (event) => {
+    if (
+      event.key === "ArrowLeft" ||
+      event.key === "ArrowRight" ||
+      event.key === "ArrowUp" ||
+      event.key === "ArrowDown" ||
+      event.key === "Home" ||
+      event.key === "End"
+    ) {
+      rememberCaretFromPointer();
+    }
+  });
+  organizeTextEl.addEventListener("beforeinput", (event) => {
+    if (!event.data) return;
+    const start = organizeTextEl.selectionStart;
+    const end = organizeTextEl.selectionEnd;
+    if (end > start && !userSelected) {
+      event.preventDefault();
+      insertVoiceAtPoint(event.data);
+    }
+  });
+  organizeTextEl.addEventListener("focus", () => {
+    if (!caretPlacedByUser) {
+      window.setTimeout(() => {
+        if (!caretPlacedByUser) resetCaretToEnd();
+      }, 0);
+    }
+    if (dictationHintShown) return;
+    dictationHintShown = true;
+    setStatus("没点过文字时，听写会加在原文最后。点在中间，就插在那个位置。按两次 Fn 开始说。");
+  });
+  organizeSaveBtn.addEventListener("click", saveOrganize);
+  organizeLabelEl.addEventListener("change", () => lookupOrganizeLabel());
+  organizeLabelEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      lookupOrganizeLabel();
+    }
+  });
+  organizeLabelEl.addEventListener("input", () => {
+    window.clearTimeout(organizeLabelEl._lookupTimer);
+    organizeLabelEl._lookupTimer = window.setTimeout(lookupOrganizeLabel, 300);
+  });
   correctCheckBtn.addEventListener("click", runCorrectCheck);
   correctApplyBtn.addEventListener("click", runCorrectApply);
   runBtn.addEventListener("click", runReplace);

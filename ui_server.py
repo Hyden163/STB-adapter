@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""本地界面服务：莫兰迪蓝橙六板块（预备模版 + 描述修正 + 分镜替换 + 提取画稿 + 提取分镜描述 + 转换分镜排版）。V2 端口 8766。"""
+"""本地界面服务：莫兰迪蓝橙六板块（预备模版 + 描述整理 + 分镜替换 + 提取画稿 + 提取分镜描述 + 转换分镜排版）。V2 端口 8766。"""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 import correct_descriptions
 import extract_indices
 import job_runner
+import organize_descriptions
 from job_runner import JobStopped
 
 APP_DIR = Path(__file__).resolve().parent
@@ -29,7 +30,11 @@ EXTRACT_SCRIPT = APP_DIR / "extract_keynote_images.applescript"
 EXTRACT_DESC_SCRIPT = APP_DIR / "extract_keynote_descriptions.applescript"
 PASTE_SCRIPT = APP_DIR / "paste_keynote_images.applescript"
 EXTRACT_CROP_PY = APP_DIR / "extract_cropped_from_keynote.py"
-EXTRACT_DESC_OUT = DOC_DIR / "提取分镜描述.rtf"
+EXTRACT_DESC_NAME = "提取分镜描述.rtf"
+ORGANIZE_DESC_TEMPLATE = Path(
+    "/Users/Hyden/Working Space/2026 Production/TVC Production Portfolio/"
+    "4.Shootingboard/提取分镜描述.rtf"
+)
 HOST = "127.0.0.1"
 PORT = 8766
 CORRECT_LOCK = threading.Lock()
@@ -92,6 +97,7 @@ def default_paths() -> dict:
         "png": "",
         "desc": "",
         "correct_desc": "",
+        "organize_desc": "",
         "keynote": "",
         "output": "",
         "desc_keynote": "",
@@ -115,6 +121,9 @@ def default_paths() -> dict:
             out["desc"] = str(p)
             out["correct_desc"] = str(p)
             break
+    if ORGANIZE_DESC_TEMPLATE.is_file():
+        out["organize_desc"] = str(ORGANIZE_DESC_TEMPLATE)
+        out["correct_desc"] = str(ORGANIZE_DESC_TEMPLATE)
     if keynote.is_file():
         out["keynote"] = str(keynote)
         out["desc_keynote"] = str(keynote)
@@ -216,18 +225,21 @@ def run_extract(
     return out or "完成。"
 
 
+def description_output_path(keynote: str) -> Path:
+    """提取出的描述文件，放在分镜文件同一目录。"""
+    key_path = Path(keynote).expanduser()
+    if not key_path.is_file():
+        raise FileNotFoundError(f"分镜文件无效：{keynote}")
+    return key_path.resolve().parent / EXTRACT_DESC_NAME
+
+
 def run_extract_descriptions(keynote: str) -> str:
     if not EXTRACT_DESC_SCRIPT.is_file():
         raise FileNotFoundError(f"找不到脚本：{EXTRACT_DESC_SCRIPT}")
-    key_path = Path(keynote)
-    if not key_path.is_file():
-        raise FileNotFoundError(f"分镜文件无效：{keynote}")
-
-    DOC_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = EXTRACT_DESC_OUT
+    out_path = description_output_path(keynote)
 
     out = job_runner.run_cmd(
-        ["osascript", str(EXTRACT_DESC_SCRIPT), str(key_path), str(out_path)],
+        ["osascript", str(EXTRACT_DESC_SCRIPT), str(Path(keynote).expanduser()), str(out_path)],
         mode="extract_desc",
     )
     return out or "完成。"
@@ -300,6 +312,9 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/defaults":
             self._send(200, default_paths())
+            return
+        if parsed.path == "/api/correct-desc/progress":
+            self._send(200, correct_descriptions.read_progress())
             return
         if parsed.path in ("/", "/index.html"):
             self._serve_file(UI_DIR / "index.html", "text/html")
@@ -445,11 +460,6 @@ class Handler(BaseHTTPRequestHandler):
                 path = str(body.get("path", "") or "").strip()
                 if not path:
                     raise ValueError("请先选择分镜描述文件")
-                cfg = correct_descriptions.load_config(DOC_DIR)
-                if not cfg.get("api_key") or not cfg.get("model"):
-                    raise ValueError(
-                        "本地纠错模型未就绪。请先双击「启动本地纠错模型.command」，等提示就绪后再点「开始检查」。"
-                    )
                 result = run_correct_preview(path)
                 self._send(200, result)
             except JobStopped:
@@ -458,6 +468,35 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {"error": str(exc)})
             finally:
                 CORRECT_LOCK.release()
+            return
+
+        if parsed.path == "/api/organize-desc/lookup":
+            try:
+                path = str(body.get("path", "") or "").strip()
+                label = str(body.get("label", "") or "").strip()
+                if not path:
+                    raise ValueError("请先选择分镜描述文件")
+                if not label:
+                    raise ValueError("请先填写镜头号")
+                result = organize_descriptions.lookup_description(path, label)
+                self._send(200, result)
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"error": str(exc)})
+            return
+
+        if parsed.path == "/api/organize-desc/update":
+            try:
+                path = str(body.get("path", "") or "").strip()
+                label = str(body.get("label", "") or "").strip()
+                text = str(body.get("text", "") or "")
+                if not path:
+                    raise ValueError("请先选择分镜描述文件")
+                if not label:
+                    raise ValueError("请先填写镜头号")
+                result = organize_descriptions.update_description(path, label, text)
+                self._send(200, result)
+            except Exception as exc:  # noqa: BLE001
+                self._send(500, {"error": str(exc)})
             return
 
         if parsed.path == "/api/correct-desc/apply":

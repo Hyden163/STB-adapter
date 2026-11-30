@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;500;600;700&family=Varela+Round&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=insert" />
 </head>
 <body>
   <div class="bg-glow" aria-hidden="true"></div>
@@ -71,15 +71,15 @@
       </div>
     </section>
 
-    <!-- ========== 板块二：描述修正 ========== -->
+    <!-- ========== 板块二：描述整理 ========== -->
     <section class="panel" aria-labelledby="panel-correct-title">
       <div class="panel-head">
         <p class="panel-kicker">板块二</p>
-        <h2 id="panel-correct-title">描述修正</h2>
-        <p class="panel-desc">选择分镜描述文件，检查语法与打字错误；确认后写回原文件（不改原意，只改明显错误）。</p>
+        <h2 id="panel-correct-title">描述整理</h2>
+        <p class="panel-desc">输入镜头号，在文字框里用 Mac 听写说出这一镜的描述，核对文字后写回对应的那一条。</p>
       </div>
 
-      <div class="card-stack" aria-label="描述修正文件选择">
+      <div class="card-stack" aria-label="描述整理文件选择">
         <article class="picker-card">
           <div class="picker-icon blue-soft" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -89,14 +89,41 @@
           </div>
           <div class="picker-body">
             <label for="correct-desc-path">分镜描述</label>
-            <p class="hint">编号列表（.rtf / .txt），确认后会覆盖写回</p>
+            <p class="hint">默认用拍摄板里的「提取分镜描述.rtf」，也可以另选</p>
             <input id="correct-desc-path" class="path-field" type="text" readonly placeholder="尚未选择" />
           </div>
           <button type="button" class="btn btn-ghost" id="btn-correct-desc" data-action="correct_desc">选择</button>
         </article>
       </div>
 
+      <div class="option-block" aria-label="按镜头号更新描述">
+        <p class="option-block-title">按镜头号更新</p>
+        <article class="picker-card picker-card-input">
+          <div class="picker-icon orange" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M7 7.5h10"/>
+              <path d="M7 12h10"/>
+              <path d="M7 16.5h6"/>
+              <rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/>
+            </svg>
+          </div>
+          <div class="picker-body">
+            <label for="organize-label">镜头号</label>
+            <p class="hint">数字、32A，或 32_1 都可以</p>
+            <input id="organize-label" class="path-field count-field" type="text" placeholder="例如 32 或 32A" autocomplete="off" />
+          </div>
+        </article>
+        <p id="organize-existing" class="organize-existing">先填镜头号，这里会显示文件里现在的描述。</p>
+        <label class="organize-text-label" for="organize-text">描述文字</label>
+        <textarea id="organize-text" class="path-field desc-box" rows="4" placeholder="点在要插入的地方再听写；不点就加在原文最后"></textarea>
+        <div class="action-row organize-actions">
+          <button type="button" class="btn btn-primary" id="btn-organize-save">更新这条描述</button>
+        </div>
+        <p class="footnote">用 Mac 自带听写：光标在这个框里时，按两次 Fn 开始说，说完再按一次 Fn。听写会插在你点过的位置；没点过文字，就加在原文最后，不会把原文整段换掉。若没反应，先打开「系统偏好设置 → 键盘 → 听写」。改好后点「更新这条描述」。镜头号已存在就改那一条；没有就按顺序新加，例如插在 32 和 33 之间。</p>
+      </div>
+
       <div class="actions">
+        <p class="option-block-title">语法检查（可选）</p>
         <div class="action-row">
           <button type="button" class="btn btn-primary" id="btn-correct-check">
             <span class="btn-label">开始检查</span>
@@ -115,7 +142,7 @@
             <button type="button" class="btn btn-stop" id="btn-stop-correct-apply" disabled>停止</button>
           </div>
         </div>
-        <p class="footnote">使用本机 Qwen2.5-1.5B 校对（配置在 Doc/llm_correct.json，界面无需再填）。只改明显语法/错别字，不改原意；保留「1. 2. 3.…」编号格式。确认后覆盖所选文件。使用前请先双击「启动本地纠错模型.command」，等提示就绪后再点「开始检查」。</p>
+        <p class="footnote">语法检查看的是所选的分镜描述文件，不是文字框。2A、3B、32_1 也会查。会标出重复的「的的」，以及多写进去的英文。不会把「中全景」这类通顺的词改掉。</p>
       </div>
     </section>
 
@@ -317,7 +344,7 @@
           </button>
           <button type="button" class="btn btn-stop" id="btn-stop-extract-desc" disabled>停止</button>
         </div>
-        <p class="footnote">不改写原 Keynote。结果固定保存为应用 Doc 文件夹下的「提取分镜描述.rtf」（已存在则覆盖）；去掉「Shot N:」前缀，保留后文与标点。</p>
+        <p class="footnote">不改写原 Keynote。结果保存为分镜文件同一目录下的「提取分镜描述.rtf」（已存在则覆盖）。镜头号写成 2A.、32_1. 这种格式，不会把 2 和 A 拆开；去掉「Shot」和冒号，保留后文与标点。</p>
       </div>
     </section>
 
@@ -379,6 +406,6 @@
       <pre id="log" class="log" hidden></pre>
     </section>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=filecheck"></script>
 </body>
 </html>

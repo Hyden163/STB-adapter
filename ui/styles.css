@@ -315,6 +315,34 @@ body {
   margin: 0;
 }
 
+.desc-box {
+  min-height: 96px;
+  resize: vertical;
+  margin-top: 6px;
+}
+
+.organize-text-label {
+  display: block;
+  margin-top: 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.organize-existing {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.organize-actions {
+  margin-top: 12px;
+}
+
+.organize-actions + .footnote {
+  margin-top: 10px;
+}
+
 .btn {
   appearance: none;
   border: none;

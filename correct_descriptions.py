@@ -13,10 +13,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-LINE_RE = re.compile(r"(?m)^\s*(\d+)\.\s*(.+?)\s*$")
-# 单次提示里放入的条目数，避免上下文过长
-BATCH_SIZE = 40
-
 # 本地默认（与「启动本地纠错模型.command」一致）
 DEFAULT_BASE_URL = "http://127.0.0.1:18780/v1"
 DEFAULT_MODEL = (
@@ -104,42 +100,78 @@ def read_description_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def parse_numbered_items(text: str) -> list[tuple[int, str]]:
-    items: list[tuple[int, str]] = []
-    for match in LINE_RE.finditer(text):
-        items.append((int(match.group(1)), match.group(2).strip()))
+def parse_numbered_items(text: str) -> list[tuple[str, str]]:
+    """读出 1. / 2A. / 3B. / 32_1. 这种行。带字母的镜头也要查。"""
+    import parse_descriptions
+
+    items = parse_descriptions.parse_numbered_descriptions(text)
     if not items:
-        raise ValueError("未找到编号描述（需要形如「1. 文案」的行）")
+        raise ValueError("未找到编号描述（需要形如「1. 文案」或「3B. 文案」的行）")
     return items
 
 
-def format_numbered_text(items: list[tuple[int, str]]) -> str:
-    lines = [f"{num}. {body}" for num, body in items]
-    return "\n".join(lines) + "\n"
+# 文件里一眼能确定的问题，不交给小模型，避免它漏掉。
+_DUP_RE = re.compile(r"(的|了|地|得)\1+")
+_LATIN_RE = re.compile(r"[A-Za-z]{3,}")
+_LATIN_OK = {"logo", "slogan"}
+_IGNORE_REASON_RE = re.compile(r"无误|无需|没有错误|没有问题|本身正确|原句正确")
 
 
-def write_description_file(path: Path, items: list[tuple[int, str]]) -> None:
-    text = format_numbered_text(items)
-    suffix = path.suffix.lower()
-    if suffix == ".rtf":
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_dir = Path(tmpdir)
-            tmp_txt = tmp_dir / "desc.txt"
-            tmp_rtf = tmp_dir / "desc.rtf"
-            tmp_txt.write_text(text, encoding="utf-8")
-            proc = subprocess.run(
-                ["textutil", "-convert", "rtf", "-output", str(tmp_rtf), str(tmp_txt)],
-                capture_output=True,
-                text=True,
-            )
-            if proc.returncode != 0:
-                err = (proc.stderr or proc.stdout or "").strip()
-                raise RuntimeError(err or "textutil 写成 RTF 失败")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_rtf.replace(path)
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+def obvious_fix(text: str) -> tuple[str, str] | None:
+    """重复的「的/了/地/得」，以及句子里多出来的小写英文。没有就返回 None。"""
+    fixed = text
+    reasons: list[str] = []
+    duplicated: list[str] = []
+
+    def collapse(match: re.Match[str]) -> str:
+        char = match.group(1)
+        if char not in duplicated:
+            duplicated.append(char)
+        return char
+
+    collapsed = _DUP_RE.sub(collapse, fixed)
+    if collapsed != fixed:
+        fixed = collapsed
+        shown = "、".join(f"「{char}」" for char in duplicated)
+        reasons.append(f"{shown}写重复了")
+
+    stray: list[str] = []
+    for word in _LATIN_RE.findall(fixed):
+        if word.islower() and word not in _LATIN_OK and word not in stray:
+            stray.append(word)
+    if stray:
+        for word in stray:
+            fixed = re.sub(rf"[ \t]*{re.escape(word)}[ \t]*", "", fixed)
+        fixed = re.sub(r"[ \t]{2,}", " ", fixed)
+        fixed = re.sub(r"[ \t]+([，。！？、；：])", r"\1", fixed).strip()
+        reasons.append("多写了英文：" + "、".join(stray))
+
+    if not reasons or not fixed or fixed == text:
+        return None
+    return fixed, "；".join(reasons)
+
+
+def _strip_echoed_label(label: str, text: str) -> str:
+    """模型有时把「3B. 正文」整行写回来。正文里不能再带镜头号。"""
+    cleaned = text.strip()
+    pattern = re.compile(rf"^{re.escape(label)}\s*[\.。:：]\s*", re.I)
+    return pattern.sub("", cleaned).strip()
+
+
+def _only_space_diff(left: str, right: str) -> bool:
+    return re.sub(r"\s+", "", left) == re.sub(r"\s+", "", right)
+
+
+def accept_model_fix(label: str, original: str, corrected: str, reason: str) -> str | None:
+    """丢掉「只是加了空格」和「模型自己说无需修改」的建议。"""
+    text = _strip_echoed_label(label, corrected)
+    if not text or text == original:
+        return None
+    if _IGNORE_REASON_RE.search(reason or ""):
+        return None
+    if _only_space_diff(original, text):
+        return None
+    return text
 
 
 def _http_json(url: str, data: bytes, headers: dict[str, str]) -> dict:
@@ -232,16 +264,40 @@ def _extract_json_array(text: str) -> list[Any]:
     raise RuntimeError(f"模型未返回可解析的 JSON 修改列表：{text[:200]}")
 
 
+def _match_batch_label(raw: Any, batch: list[tuple[str, str]]) -> str | None:
+    """模型返回的编号对上这一批里的标签。对不上就返回 None。"""
+    import organize_descriptions
+
+    text = str(raw).strip().rstrip(".")
+    if not text:
+        return None
+    labels = [label for label, _ in batch]
+    if text in labels:
+        return text
+    try:
+        canon = organize_descriptions.canonical_label(text)
+    except ValueError:
+        return None
+    for label in labels:
+        try:
+            if organize_descriptions.canonical_label(label) == canon:
+                return label
+        except ValueError:
+            continue
+    return None
+
+
 def _chat_correct_batch(
-    batch: list[tuple[int, str]],
+    batch: list[tuple[str, str]],
     api_key: str,
     base_url: str,
     model: str,
-) -> dict[int, dict[str, str]]:
-    """返回 {序号: {"corrected": 文本, "reason": 原因}}。"""
-    lines = "\n".join(f"{num}. {text}" for num, text in batch)
+) -> dict[str, dict[str, str]]:
+    """返回 {标签: {"corrected": 文本, "reason": 原因}}。"""
+    lines = "\n".join(f"{label}. {text}" for label, text in batch)
     user_prompt = (
         "请校对下列分镜描述。只修正错别字、标点和基本语法；不改原意。\n"
+        "corrected 是改完后的整句，用正确的字替换错字，不要把错字和正确的字叠在一起。\n"
         "只输出一个 JSON 数组，不要其它任何文字。格式示例："
         '[{"index":1,"corrected":"修正后全文","reason":"简要修改原因"}]\n'
         "reason 用简短中文说明（如：错别字、标点误用、语法不通）。\n"
@@ -252,6 +308,7 @@ def _chat_correct_batch(
     payload = {
         "model": model,
         "temperature": 0.1,
+        "max_tokens": 180,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
@@ -281,13 +338,10 @@ def _chat_correct_batch(
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"解析模型回复失败：{exc}；原文片段：{content[:180]}") from exc
 
-    out: dict[int, dict[str, str]] = {}
+    out: dict[str, dict[str, str]] = {}
+    unmatched: list[dict[str, str]] = []
     for row in changes:
         if not isinstance(row, dict):
-            continue
-        try:
-            idx = int(row.get("index"))
-        except (TypeError, ValueError):
             continue
         corrected = str(row.get("corrected", "")).strip()
         if not corrected:
@@ -297,9 +351,46 @@ def _chat_correct_batch(
             or row.get("why")
             or row.get("explain")
             or "语法/错别字修正"
-        ).strip()
-        out[idx] = {"corrected": corrected, "reason": reason or "语法/错别字修正"}
+        ).strip() or "语法/错别字修正"
+        payload = {"corrected": corrected, "reason": reason}
+        label = _match_batch_label(row.get("index"), batch)
+        if label is None:
+            unmatched.append(payload)
+            continue
+        out[label] = payload
+    # 只送了一句时，模型常把编号写成 1。这句话仍然算它的修改。
+    if len(batch) == 1 and batch[0][0] not in out and len(unmatched) == 1:
+        out[batch[0][0]] = unmatched[0]
     return out
+
+
+def progress_path() -> Path:
+    return Path(tempfile.gettempdir()) / "keynote-sorter-v2-correct-progress.json"
+
+
+def write_progress(done: int, total: int, label: str = "") -> None:
+    progress_path().write_text(
+        json.dumps(
+            {"done": done, "total": total, "label": label},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def read_progress() -> dict[str, Any]:
+    path = progress_path()
+    if not path.is_file():
+        return {"done": 0, "total": 0, "label": ""}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"done": 0, "total": 0, "label": ""}
+    return {
+        "done": int(data.get("done") or 0),
+        "total": int(data.get("total") or 0),
+        "label": str(data.get("label") or ""),
+    }
 
 
 def preview_corrections(
@@ -312,59 +403,43 @@ def preview_corrections(
     model: str = "",
 ) -> dict[str, Any]:
     file_path = Path(path).expanduser()
+    if not file_path.is_file():
+        raise FileNotFoundError(f"找不到分镜描述文件：{file_path}")
     items = parse_numbered_items(read_description_text(file_path))
+    # 本机 1.5B 会把通顺的句子改掉，例如「中全景」改成「中远景」。
+    # 文件检查只标能确定的问题：重复的「的/了/地/得」，以及多写的小写英文。
+    del api_key, secret_key, config, base_url, model
 
-    if config is None:
-        cfg = {
-            "api_key": (api_key or DEFAULT_API_KEY).strip() or DEFAULT_API_KEY,
-            "base_url": (base_url or DEFAULT_BASE_URL).strip().rstrip("/") or DEFAULT_BASE_URL,
-            "model": (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL,
-        }
-    else:
-        cfg = {
-            "api_key": str(config.get("api_key", "") or DEFAULT_API_KEY).strip() or DEFAULT_API_KEY,
-            "base_url": str(config.get("base_url", "") or DEFAULT_BASE_URL).strip().rstrip("/")
-            or DEFAULT_BASE_URL,
-            "model": str(config.get("model", "") or DEFAULT_MODEL).strip() or DEFAULT_MODEL,
-        }
-
-    if not cfg["model"]:
-        raise ValueError(
-            "尚未配置本地模型。请双击「启动本地纠错模型.command」，它会自动写入 Doc/llm_correct.json。"
-        )
-
-    fixed_map: dict[int, str] = {num: text for num, text in items}
-    reason_map: dict[int, str] = {}
-    for start in range(0, len(items), BATCH_SIZE):
-        batch = items[start : start + BATCH_SIZE]
-        changes = _chat_correct_batch(batch, cfg["api_key"], cfg["base_url"], cfg["model"])
-        for num, payload in changes.items():
-            corrected = payload.get("corrected", "")
-            if num in fixed_map and corrected and corrected != fixed_map[num]:
-                fixed_map[num] = corrected
-                reason_map[num] = payload.get("reason") or "语法/错别字修正"
-
-    corrected_items: list[dict[str, Any]] = []
     change_list: list[dict[str, Any]] = []
-    for num, original in items:
-        fixed = fixed_map.get(num, original)
-        if fixed != original:
+    write_progress(0, len(items), items[0][0] if items else "")
+    try:
+        for done, (label, original) in enumerate(items):
+            write_progress(done, len(items), label)
+            local = obvious_fix(original)
+            if local is None:
+                continue
+            fixed, reason = local
+            if fixed == original:
+                continue
             change_list.append(
                 {
-                    "index": num,
+                    "index": label,
                     "original": original,
                     "corrected": fixed,
-                    "reason": reason_map.get(num, "语法/错别字修正"),
+                    "reason": reason,
                 }
             )
-        corrected_items.append({"index": num, "text": fixed})
+    finally:
+        write_progress(len(items), len(items), "")
 
     return {
         "path": str(file_path),
         "total": len(items),
         "change_count": len(change_list),
         "changes": change_list,
-        "items": corrected_items,
+        "items": [
+            {"index": row["index"], "text": row["corrected"]} for row in change_list
+        ],
     }
 
 
@@ -375,16 +450,15 @@ def apply_corrections(path: str | Path, items: list[dict[str, Any]]) -> str:
     if not items:
         raise ValueError("没有可写入的描述条目")
 
-    numbered: list[tuple[int, str]] = []
+    numbered: list[tuple[str, str]] = []
     for row in items:
-        try:
-            num = int(row.get("index"))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"无效序号：{row.get('index')}") from exc
+        label = str(row.get("index", "")).strip()
         text = str(row.get("text", "")).strip()
         if not text:
-            raise ValueError(f"序号 {num} 的修正文本为空")
-        numbered.append((num, text))
+            raise ValueError(f"镜头 {label or '（空）'} 的修正文本为空")
+        numbered.append((label, text))
 
-    write_description_file(file_path, numbered)
+    import organize_descriptions
+
+    organize_descriptions.write_updates(file_path, numbered)
     return f"完成：已更新 {len(numbered)} 条描述 → {file_path}"
