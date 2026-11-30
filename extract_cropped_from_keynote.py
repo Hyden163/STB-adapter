@@ -752,7 +752,11 @@ def crop_visible(im: Image.Image, drawn: DrawnImage) -> Image.Image:
 
 @dataclass
 class KeynoteImageRef:
-    """Keynote 里一张可导出的画稿：页码（从 1）、页内图片序号（从 1）、中心与尺寸。"""
+    """Keynote 里一张可导出的画稿。
+
+    kind=image：顶层单张图；kind=group：多图合成的群组（应整组拷贝）。
+    image_index：页内 image/group 序号（从 1）。
+    """
 
     page_num: int
     image_index: int
@@ -760,6 +764,7 @@ class KeynoteImageRef:
     cy: float
     w: float
     h: float
+    kind: str = "image"
 
 
 def _run_osascript(source: str) -> str:
@@ -799,8 +804,73 @@ end tell
         ) from exc
 
 
+def trim_frame_border(
+    im: Image.Image,
+    *,
+    tol: int = 28,
+    max_frac: float = 0.08,
+) -> Image.Image:
+    """去掉 Keynote 拷贝带来的一圈外框（黑边/灰边等近似纯色描边）。"""
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    if w < 16 or h < 16:
+        return rgb
+    px = rgb.load()
+    corner = px[0, 0]
+
+    def near(c: tuple[int, int, int]) -> bool:
+        return (
+            abs(c[0] - corner[0])
+            + abs(c[1] - corner[1])
+            + abs(c[2] - corner[2])
+            <= tol
+        )
+
+    max_x = max(1, int(w * max_frac))
+    max_y = max(1, int(h * max_frac))
+
+    def row_is_border(y: int) -> bool:
+        step = max(1, w // 64)
+        hits = 0
+        n = 0
+        for x in range(0, w, step):
+            n += 1
+            if near(px[x, y]):
+                hits += 1
+        return n > 0 and hits / n >= 0.9
+
+    def col_is_border(x: int) -> bool:
+        step = max(1, h // 64)
+        hits = 0
+        n = 0
+        for y in range(0, h, step):
+            n += 1
+            if near(px[x, y]):
+                hits += 1
+        return n > 0 and hits / n >= 0.9
+
+    top = 0
+    while top < max_y and row_is_border(top):
+        top += 1
+    bottom = h - 1
+    while bottom > h - 1 - max_y and bottom > top and row_is_border(bottom):
+        bottom -= 1
+    left = 0
+    while left < max_x and col_is_border(left):
+        left += 1
+    right = w - 1
+    while right > w - 1 - max_x and right > left and col_is_border(right):
+        right -= 1
+
+    if right - left < w * 0.5 or bottom - top < h * 0.5:
+        return rgb
+    if top == 0 and left == 0 and right == w - 1 and bottom == h - 1:
+        return rgb
+    return rgb.crop((left, top, right + 1, bottom + 1))
+
+
 def _save_clipboard_png(dest: Path) -> tuple[int, int]:
-    """把剪贴板里的位图存成 PNG，返回宽高。"""
+    """把剪贴板里的位图存成 PNG（并去掉外框），返回宽高。"""
     try:
         from AppKit import NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF
     except ImportError as exc:
@@ -820,14 +890,7 @@ def _save_clipboard_png(dest: Path) -> tuple[int, int]:
         raise RuntimeError(f"无法写入临时文件：{tmp}")
     im = Image.open(tmp)
     im.load()
-    if im.mode == "RGBA":
-        bg = Image.new("RGB", im.size, (255, 255, 255))
-        bg.paste(im, mask=im.split()[-1])
-        out = bg
-    elif im.mode != "RGB":
-        out = im.convert("RGB")
-    else:
-        out = im
+    out = trim_frame_border(im)
     out.save(dest, format="PNG", optimize=True)
     tmp.unlink(missing_ok=True)
     return out.size
@@ -839,7 +902,7 @@ def _is_fullslide_frame(w: float, h: float, slide_w: float, slide_h: float) -> b
 
 
 def list_keynote_image_refs(key_path: Path) -> tuple[float, float, list[KeynoteImageRef]]:
-    """打开 Keynote，列出非整页背景的图片，按阅读顺序排序。"""
+    """打开 Keynote，列出顶层图片 + 合成群组（跳过整页背景），按阅读顺序排序。"""
     key = str(key_path.resolve())
     script = f'''
 set keyPath to "{key}"
@@ -880,7 +943,20 @@ tell application "Keynote"
 			set h to height of img as number
 			set cx to (item 1 of p as number) + w / 2
 			set cy to (item 2 of p as number) + h / 2
-			set outText to outText & linefeed & (pageNum as text) & tab & (i as text) & tab & (cx as text) & tab & (cy as text) & tab & (w as text) & tab & (h as text)
+			set outText to outText & linefeed & "image" & tab & (pageNum as text) & tab & (i as text) & tab & (cx as text) & tab & (cy as text) & tab & (w as text) & tab & (h as text)
+		end repeat
+		set groupCount to 0
+		try
+			set groupCount to count of groups of theSlide
+		end try
+		repeat with gi from 1 to groupCount
+			set g to group gi of theSlide
+			set p to position of g
+			set w to width of g as number
+			set h to height of g as number
+			set cx to (item 1 of p as number) + w / 2
+			set cy to (item 2 of p as number) + h / 2
+			set outText to outText & linefeed & "group" & tab & (pageNum as text) & tab & (gi as text) & tab & (cx as text) & tab & (cy as text) & tab & (w as text) & tab & (h as text)
 		end repeat
 	end repeat
 	return outText
@@ -895,11 +971,14 @@ end tell
     refs: list[KeynoteImageRef] = []
     for ln in lines[1:]:
         parts = ln.split("\t")
-        if len(parts) < 6:
+        if len(parts) < 7:
             continue
-        page_num = int(float(parts[0]))
-        image_index = int(float(parts[1]))
-        cx, cy, w, h = map(float, parts[2:6])
+        kind = parts[0].strip().lower()
+        if kind not in {"image", "group"}:
+            continue
+        page_num = int(float(parts[1]))
+        image_index = int(float(parts[2]))
+        cx, cy, w, h = map(float, parts[3:7])
         if _is_fullslide_frame(w, h, slide_w, slide_h):
             continue
         refs.append(
@@ -910,6 +989,7 @@ end tell
                 cy=cy,
                 w=w,
                 h=h,
+                kind=kind,
             )
         )
     if not refs:
@@ -940,13 +1020,17 @@ def sort_keynote_image_refs_reading_order(
     return ordered
 
 
-def _select_keynote_image(page_num: int, image_index: int) -> None:
+def _select_keynote_image(ref: KeynoteImageRef) -> None:
+    if ref.kind == "group":
+        target = f"(group {ref.image_index} of slide {ref.page_num} of theDoc)"
+    else:
+        target = f"(image {ref.image_index} of slide {ref.page_num} of theDoc)"
     _run_osascript(
         f'''
 tell application "Keynote"
 	activate
 	set theDoc to front document
-	set selection of theDoc to (image {image_index} of slide {page_num} of theDoc)
+	set selection of theDoc to {target}
 end tell
 '''
     )
@@ -977,7 +1061,7 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
     for order_i, ref in enumerate(refs, 1):
         if want is not None and order_i not in want:
             continue
-        _select_keynote_image(ref.page_num, ref.image_index)
+        _select_keynote_image(ref)
         time.sleep(0.2)
         _menu_copy_in_keynote()
         time.sleep(0.25)
@@ -987,8 +1071,9 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"第 {order_i} 张保存失败：{exc}") from exc
         saved += 1
+        kind_label = "群组" if ref.kind == "group" else "图片"
         print(
-            f"  已保存 {dest.name} ({w}x{h}) [拷贝可见画面 页{ref.page_num}#{ref.image_index}]",
+            f"  已保存 {dest.name} ({w}x{h}) [拷贝可见画面 页{ref.page_num}{kind_label}{ref.image_index}]",
             flush=True,
         )
 
