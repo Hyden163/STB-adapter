@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""裁切模式：临时导出 PDF，按幻灯片可见裁切框从原图像素裁出画面（不含边框）。"""
+"""裁切模式：在 Keynote 里逐张「拷贝」画稿，从系统剪贴板保存可见画面。
+
+原理与手动「拷贝画稿再粘贴」相同（不经过微信）：剪贴板里是格子里看得见的画面，
+而不是 Data 包里的完整原图。需要已允许本机用「辅助功能」控制 Keynote。
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -745,11 +750,195 @@ def crop_visible(im: Image.Image, drawn: DrawnImage) -> Image.Image:
     return im.crop((left, top, right, bottom))
 
 
-def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
-    from extract_indices import parse_index_spec
+@dataclass
+class KeynoteImageRef:
+    """Keynote 里一张可导出的画稿：页码（从 1）、页内图片序号（从 1）、中心与尺寸。"""
 
-    _ensure_pypdf()
-    from pypdf import PdfReader
+    page_num: int
+    image_index: int
+    cx: float
+    cy: float
+    w: float
+    h: float
+
+
+def _run_osascript(source: str) -> str:
+    proc = subprocess.run(
+        ["osascript", "-e", source],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(err or f"osascript 失败（{proc.returncode}）")
+    return (proc.stdout or "").strip()
+
+
+def _menu_copy_in_keynote() -> None:
+    """点 Keynote「编辑 → 拷贝」（与粘贴板块同一套辅助功能菜单点击）。"""
+    try:
+        _run_osascript(
+            """
+tell application "Keynote" to activate
+tell application "System Events"
+	tell process "Keynote"
+		set frontmost to true
+		try
+			click menu item "拷贝" of menu "编辑" of menu bar 1
+		on error
+			click menu item "Copy" of menu "Edit" of menu bar 1
+		end try
+	end tell
+end tell
+"""
+        )
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "无法在 Keynote 里执行「拷贝」。请到「系统设置 → 隐私与安全性 → 辅助功能」"
+            "允许「终端」或「分镜适配」控制电脑，然后重试。"
+        ) from exc
+
+
+def _save_clipboard_png(dest: Path) -> tuple[int, int]:
+    """把剪贴板里的位图存成 PNG，返回宽高。"""
+    try:
+        from AppKit import NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF
+    except ImportError as exc:
+        raise RuntimeError("本机 Python 缺少 AppKit，无法读取剪贴板图片。") from exc
+
+    pb = NSPasteboard.generalPasteboard()
+    data = pb.dataForType_(NSPasteboardTypePNG)
+    if data is None or data.length() < 32:
+        data = pb.dataForType_(NSPasteboardTypeTIFF)
+    if data is None or data.length() < 32:
+        types = list(pb.types() or [])
+        raise RuntimeError(f"剪贴板里没有图片（types={types}）。")
+
+    tmp = dest.with_suffix(dest.suffix + ".tmp")
+    ok = data.writeToFile_atomically_(str(tmp), True)
+    if not ok:
+        raise RuntimeError(f"无法写入临时文件：{tmp}")
+    im = Image.open(tmp)
+    im.load()
+    if im.mode == "RGBA":
+        bg = Image.new("RGB", im.size, (255, 255, 255))
+        bg.paste(im, mask=im.split()[-1])
+        out = bg
+    elif im.mode != "RGB":
+        out = im.convert("RGB")
+    else:
+        out = im
+    out.save(dest, format="PNG", optimize=True)
+    tmp.unlink(missing_ok=True)
+    return out.size
+
+
+def _is_fullslide_frame(w: float, h: float, slide_w: float, slide_h: float) -> bool:
+    """接近整页的大图（常为背景）不当作分镜画稿。"""
+    return w > slide_w * 0.9 and h > slide_h * 0.9
+
+
+def list_keynote_image_refs(key_path: Path) -> tuple[float, float, list[KeynoteImageRef]]:
+    """打开 Keynote，列出非整页背景的图片，按阅读顺序排序。"""
+    key = str(key_path.resolve())
+    script = f'''
+set keyPath to "{key}"
+tell application "Keynote"
+	activate
+	set docsToClose to {{}}
+	repeat with d in documents
+		try
+			if (path of d as text) is keyPath then set end of docsToClose to d
+		end try
+	end repeat
+	repeat with d in docsToClose
+		try
+			close d saving no
+		end try
+	end repeat
+	open (POSIX file keyPath as alias)
+	set opened to false
+	repeat with waitI from 1 to 60
+		delay 0.5
+		if (count of documents) > 0 then
+			set opened to true
+			exit repeat
+		end if
+	end repeat
+	if opened is false then error "无法打开 Keynote 文件"
+	set theDoc to front document
+	set slideW to width of theDoc as number
+	set slideH to height of theDoc as number
+	set outText to (slideW as text) & tab & (slideH as text)
+	repeat with pageNum from 1 to (count of slides of theDoc)
+		set theSlide to slide pageNum of theDoc
+		set imgCount to count of images of theSlide
+		repeat with i from 1 to imgCount
+			set img to image i of theSlide
+			set p to position of img
+			set w to width of img as number
+			set h to height of img as number
+			set cx to (item 1 of p as number) + w / 2
+			set cy to (item 2 of p as number) + h / 2
+			set outText to outText & linefeed & (pageNum as text) & tab & (i as text) & tab & (cx as text) & tab & (cy as text) & tab & (w as text) & tab & (h as text)
+		end repeat
+	end repeat
+	return outText
+end tell
+'''
+    raw = _run_osascript(script)
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError("Keynote 中没有找到图片")
+    head = lines[0].split("\t")
+    slide_w, slide_h = float(head[0]), float(head[1])
+    refs: list[KeynoteImageRef] = []
+    for ln in lines[1:]:
+        parts = ln.split("\t")
+        if len(parts) < 6:
+            continue
+        page_num = int(float(parts[0]))
+        image_index = int(float(parts[1]))
+        cx, cy, w, h = map(float, parts[2:6])
+        if _is_fullslide_frame(w, h, slide_w, slide_h):
+            continue
+        refs.append(
+            KeynoteImageRef(
+                page_num=page_num,
+                image_index=image_index,
+                cx=cx,
+                cy=cy,
+                w=w,
+                h=h,
+            )
+        )
+    if not refs:
+        raise RuntimeError("Keynote 中没有可导出的分镜画稿（可能都被判成整页背景）。")
+    # 阅读顺序：与槽位排序同一套 Y 容差规则
+    idx = sort_reading_order_indices(
+        [r.cy for r in refs],
+        [r.cx for r in refs],
+        [r.h for r in refs],
+        y_down=True,
+    )
+    return slide_w, slide_h, [refs[i] for i in idx]
+
+
+def _select_keynote_image(page_num: int, image_index: int) -> None:
+    _run_osascript(
+        f'''
+tell application "Keynote"
+	activate
+	set theDoc to front document
+	set selection of theDoc to (image {image_index} of slide {page_num} of theDoc)
+end tell
+'''
+    )
+
+
+def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
+    """用 Keynote 拷贝 → 系统剪贴板，导出每张可见画稿。"""
+    from extract_indices import parse_index_spec
 
     want_list = parse_index_spec(index_spec)
     want = set(want_list) if want_list is not None else None
@@ -758,89 +947,50 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
     for old in out_dir.glob("*.png"):
         old.unlink()
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="keynote_crop_"))
-    pdf_path = tmp_dir / "export.pdf"
-    try:
+    print("正在打开 Keynote 并读取画稿位置（不改写原文件）…", flush=True)
+    _slide_w, _slide_h, refs = list_keynote_image_refs(key_path)
+    total = len(refs)
+    if want is not None and max(want) > total:
+        raise RuntimeError(f"序号超出范围：文档共 {total} 张，请求了 {max(want)}。")
+
+    print(
+        f"共 {total} 张画稿，将按「拷贝可见画面」导出到剪贴板再保存…",
+        flush=True,
+    )
+    saved = 0
+    for order_i, ref in enumerate(refs, 1):
+        if want is not None and order_i not in want:
+            continue
+        _select_keynote_image(ref.page_num, ref.image_index)
+        time.sleep(0.2)
+        _menu_copy_in_keynote()
+        time.sleep(0.25)
+        dest = out_dir / f"{order_i}.png"
+        try:
+            w, h = _save_clipboard_png(dest)
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"第 {order_i} 张保存失败：{exc}") from exc
+        saved += 1
         print(
-            "正在通过 Keynote 读取画面位置并导出临时 PDF（不改写原文件）…",
+            f"  已保存 {dest.name} ({w}x{h}) [拷贝可见画面 页{ref.page_num}#{ref.image_index}]",
             flush=True,
         )
-        slide_w, slide_h, slots = export_keynote_pdf_and_slots(key_path, pdf_path)
-        print("正在按幻灯片可见区域裁切原图像素…", flush=True)
 
-        drawn_list = parse_drawn_images(pdf_path)
-        if not drawn_list:
-            raise RuntimeError("PDF 中没有解析到可裁切的图片。")
-
-        # Keynote 与 PDF 点阵通常 1:1；若文档尺寸异常则回退到 PDF 页尺寸
-        if slide_w < 1 or slide_h < 1:
-            slide_w = drawn_list[0].page_width
-            slide_h = drawn_list[0].page_height
-
-        # 顺序以 Keynote「所见画面中心」为准；极端变换后匹配并可用黑块占位
-        ordered = order_drawn_by_keynote_slots(
-            drawn_list, slots, slide_w, slide_h
+    # 保持文档打开结束时关掉，避免留下脏窗口
+    try:
+        _run_osascript(
+            '''
+tell application "Keynote"
+	if (count of documents) > 0 then
+		close front document saving no
+	end if
+end tell
+'''
         )
-        matched = sum(1 for d in ordered if d is not None)
-        if matched < 1 and not slots:
-            raise RuntimeError("没有可导出的图片。")
+    except Exception:
+        pass
 
-        total = len(slots)
-        if want is not None and max(want) > total:
-            raise RuntimeError(f"序号超出范围：文档共 {total} 张，请求了 {max(want)}。")
-
-        reader = PdfReader(str(pdf_path), strict=False)
-        saved = 0
-        black_n = 0
-        for order_i, (slot, drawn) in enumerate(zip(slots, ordered), 1):
-            if want is not None and order_i not in want:
-                continue
-
-            # 始终用 Keynote 格子作可见裁切框，避免 PDF 整页 clip 导致「未裁切」
-            if drawn is not None:
-                drawn = apply_slot_clip(drawn, slot, slide_w, slide_h)
-
-            use_black = drawn is None or should_black_placeholder(drawn)
-            if use_black:
-                page_w = drawn.page_width if drawn is not None else slide_w
-                page_h = drawn.page_height if drawn is not None else slide_h
-                out_im = make_black_placeholder(
-                    slot, page_w, page_h, slide_w, slide_h
-                )
-                if drawn is None:
-                    reason = "未匹配"
-                elif _magnification(drawn) > _ZOOM_THRESHOLD:
-                    reason = f"放大{_magnification(drawn):.1f}x"
-                else:
-                    reason = f"倾斜{_axis_tilt_deg(drawn):.0f}°>45°"
-                black_n += 1
-                note = f"黑块占位（{reason}）"
-            else:
-                page = reader.pages[drawn.page_index]
-                pil = _xobject_to_pil(page, drawn.xobject_name)
-                cropped = crop_visible(pil, drawn)
-                if cropped.mode == "RGBA":
-                    bg = Image.new("RGB", cropped.size, (255, 255, 255))
-                    bg.paste(cropped, mask=cropped.split()[-1])
-                    cropped = bg
-                elif cropped.mode != "RGB":
-                    cropped = cropped.convert("RGB")
-                out_im = cropped
-                note = "裁切"
-
-            dest = out_dir / f"{order_i}.png"
-            out_im.save(dest, format="PNG", optimize=True)
-            saved += 1
-            print(
-                f"  已保存 {dest.name} ({out_im.size[0]}x{out_im.size[1]}) [{note}]",
-                flush=True,
-            )
-
-        if black_n:
-            print(f"其中 {black_n} 张因大旋转/大放大已用黑色色块代替。", flush=True)
-        return saved
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return saved
 
 
 def main() -> None:
