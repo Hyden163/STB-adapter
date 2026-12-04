@@ -270,17 +270,21 @@ def run_correct_preview(path: str) -> dict:
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
         arg_path = f.name
+    # 路径用参数传，不能写进单引号字符串。Hub 文件夹名是 Hyden's，撇号会把代码拆断。
     worker = (
         "import json,sys;"
-        f"sys.path.insert(0, r'{APP_DIR}');"
         "from pathlib import Path;"
+        "sys.path.insert(0, sys.argv[1]);"
         "import correct_descriptions as c;"
-        f"p=json.loads(Path(r'{arg_path}').read_text(encoding='utf-8'));"
+        "p=json.loads(Path(sys.argv[2]).read_text(encoding='utf-8'));"
         "cfg=c.load_config(Path(p['doc_dir']));"
         "print(json.dumps(c.preview_corrections(p['path'], config=cfg), ensure_ascii=False))"
     )
     try:
-        out = job_runner.run_cmd([sys.executable, "-c", worker], mode="correct_check")
+        out = job_runner.run_cmd(
+            [sys.executable, "-c", worker, str(APP_DIR), arg_path],
+            mode="correct_check",
+        )
         return json.loads(out)
     finally:
         Path(arg_path).unlink(missing_ok=True)

@@ -21,7 +21,79 @@ class FakeNSData:
         return self._raw
 
 
+class GroupCanvasTests(unittest.TestCase):
+    def test_group_uses_original_pixels_not_slide_points(self):
+        background = Image.new("RGB", (2000, 1060), (10, 20, 30))
+        overlay = Image.new("RGBA", (1000, 1040), (255, 0, 0, 255))
+        pieces = [
+            mod.GroupPiece(0, 0, 200, 106, background),
+            mod.GroupPiece(100, 1, 100, 104, overlay),
+        ]
+        out = mod.render_group_canvas(200, 106, pieces)
+        self.assertGreaterEqual(out.size[0], 2000)
+        self.assertGreaterEqual(out.size[1], 1000)
+        self.assertEqual(out.getpixel((50, 50)), (10, 20, 30))
+        self.assertEqual(out.getpixel((1500, 100))[0], 255)
+
+
+class ScaledGroupTests(unittest.TestCase):
+    def test_long_side_becomes_2k(self):
+        width, height = mod.scaled_group_size(200, 106)
+        self.assertAlmostEqual(width, 2000)
+        self.assertAlmostEqual(height, 1060)
+
+    def test_already_large_group_is_not_grown(self):
+        self.assertEqual(mod.scaled_group_size(2400, 1200), (2400, 1200))
+
+    def test_fit_shrinks_retina_copy_back_to_2k(self):
+        big = Image.new("RGB", (4000, 2120), (1, 2, 3))
+        fitted = mod._fit_long_side(big)
+        self.assertEqual(fitted.size, (2000, 1060))
+
+
 class ClipboardPngTests(unittest.TestCase):
+    def test_pdf_render_scale_enlarges_small_group_only(self):
+        self.assertAlmostEqual(mod.pdf_render_scale(400, 300), 3200 / 400)
+        self.assertEqual(mod.pdf_render_scale(4000, 3000), 1.0)
+        self.assertEqual(mod.pdf_render_scale(100, 80), 8.0)
+
+    def test_choose_largest_skips_blank_and_keeps_bigger_picture(self):
+        small = Image.new("RGB", (80, 60), (20, 30, 40))
+        small.paste((200, 10, 10), (0, 0, 40, 60))
+        blank = Image.new("RGB", (800, 600), (255, 255, 255))
+        big = Image.new("RGB", (640, 480), (20, 30, 40))
+        big.paste((200, 10, 10), (0, 0, 320, 480))
+        chosen = mod.choose_largest_image([small, blank, big])
+        self.assertEqual(chosen.size, (640, 480))
+
+    def test_pdf_group_renders_larger_than_point_size(self):
+        try:
+            from Quartz import (
+                CGContextFillRect,
+                CGContextSetRGBFillColor,
+                CGDataConsumerCreateWithCFData,
+                CGPDFContextBeginPage,
+                CGPDFContextClose,
+                CGPDFContextCreate,
+                CGPDFContextEndPage,
+                CGRectMake,
+            )
+            from Foundation import NSMutableData
+        except ImportError:
+            self.skipTest("no Quartz")
+        data = NSMutableData.alloc().init()
+        consumer = CGDataConsumerCreateWithCFData(data)
+        media = CGRectMake(0, 0, 80, 40)
+        ctx = CGPDFContextCreate(consumer, media, None)
+        self.assertIsNotNone(ctx)
+        CGPDFContextBeginPage(ctx, None)
+        CGContextSetRGBFillColor(ctx, 1, 0, 0, 1)
+        CGContextFillRect(ctx, CGRectMake(0, 0, 80, 40))
+        CGPDFContextEndPage(ctx)
+        CGPDFContextClose(ctx)
+        im = mod._nsdata_to_pil(data)
+        self.assertEqual(im.size, (80 * 8, 40 * 8))
+        self.assertGreater(im.getpixel((10, 10))[0], 200)
     def test_nsdata_png_roundtrip(self):
         buf = io.BytesIO()
         Image.new("RGB", (40, 20), (10, 20, 30)).save(buf, format="PNG")

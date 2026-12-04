@@ -788,15 +788,22 @@ tell application "Keynote" to activate
 tell application "System Events"
 	tell process "Keynote"
 		set frontmost to true
+		set copied to false
 		try
+			click menu bar item "编辑" of menu bar 1
+			delay 0.15
 			click menu item "拷贝" of menu "编辑" of menu bar 1
-		on error
-			try
-				click menu item "Copy" of menu "Edit" of menu bar 1
-			on error
-				keystroke "c" using command down
-			end try
+			set copied to true
 		end try
+		if copied is false then
+			try
+				click menu bar item "Edit" of menu bar 1
+				delay 0.15
+				click menu item "Copy" of menu "Edit" of menu bar 1
+				set copied to true
+			end try
+		end if
+		if copied is false then keystroke "c" using command down
 	end tell
 end tell
 """
@@ -825,28 +832,106 @@ def _wait_pasteboard_change(before: int, timeout_s: float = 3.0) -> bool:
     return False
 
 
+# 群组拷贝出来的 PDF 按「幻灯片上的点数」栅格化时，会比单张原图小很多。
+# 把长边拉到大约这么多像素，但最多放大 8 倍。
+_PDF_TARGET_LONG = 3200.0
+_PDF_MAX_SCALE = 8.0
+
+
+def pdf_render_scale(width_pt: float, height_pt: float) -> float:
+    """点数很小的群组放大后再存；已经很大的不再放大。"""
+    long_pt = max(float(width_pt), float(height_pt), 1.0)
+    scale = _PDF_TARGET_LONG / long_pt
+    if scale < 1.0:
+        return 1.0
+    if scale > _PDF_MAX_SCALE:
+        return _PDF_MAX_SCALE
+    return scale
+
+
+def _as_nsdata(data):
+    raw = bytes(data)
+    try:
+        from Foundation import NSData
+    except ImportError as exc:
+        raise RuntimeError("无法把剪贴板 PDF 转成图片（缺少 AppKit）。") from exc
+    return NSData.dataWithBytes_length_(raw, len(raw)), raw
+
+
+def _pdf_nsdata_to_pil(data) -> Image.Image:
+    """把群组 PDF 画成接近单张原图大小的位图。失败时退回系统默认的小图。"""
+    nsdata, _raw = _as_nsdata(data)
+    try:
+        from AppKit import NSBitmapImageRep, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage
+        from Quartz import (
+            CGContextFillRect,
+            CGContextScaleCTM,
+            CGContextSetRGBFillColor,
+            CGContextTranslateCTM,
+            PDFDocument,
+        )
+    except ImportError as exc:
+        raise RuntimeError("无法把剪贴板 PDF 转成图片（缺少 AppKit）。") from exc
+
+    doc = PDFDocument.alloc().initWithData_(nsdata)
+    page = None if doc is None else doc.pageAtIndex_(0)
+    if page is not None:
+        bounds = page.boundsForBox_(0)
+        scale = pdf_render_scale(bounds.size.width, bounds.size.height)
+        width = max(1, int(round(bounds.size.width * scale)))
+        height = max(1, int(round(bounds.size.height * scale)))
+        rep = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            None, width, height, 8, 4, True, False, NSDeviceRGBColorSpace, 0, 0
+        )
+        if rep is not None:
+            NSGraphicsContext.saveGraphicsState()
+            try:
+                graphic = NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+                NSGraphicsContext.setCurrentContext_(graphic)
+                cg = graphic.CGContext()
+                CGContextSetRGBFillColor(cg, 1, 1, 1, 1)
+                CGContextFillRect(cg, ((0, 0), (width, height)))
+                CGContextTranslateCTM(cg, -bounds.origin.x * scale, -bounds.origin.y * scale)
+                CGContextScaleCTM(cg, scale, scale)
+                page.drawWithBox_(0)
+            finally:
+                NSGraphicsContext.restoreGraphicsState()
+            tiff = rep.TIFFRepresentation()
+            if tiff is not None and tiff.length() >= 32:
+                im = Image.open(io.BytesIO(bytes(tiff)))
+                im.load()
+                return im.convert("RGB")
+
+    nsimg = NSImage.alloc().initWithData_(nsdata)
+    if nsimg is None:
+        raise RuntimeError("剪贴板 PDF 无法解析。")
+    tiff = nsimg.TIFFRepresentation()
+    if tiff is None or tiff.length() < 32:
+        raise RuntimeError("PDF 转位图失败。")
+    im = Image.open(io.BytesIO(bytes(tiff)))
+    im.load()
+    return im.convert("RGB")
+
+
 def _nsdata_to_pil(data) -> Image.Image:
     """把 NSData（PNG/TIFF/JPEG/PDF）转成 PIL 图。"""
     raw = bytes(data)
-    # PDF：Keynote 拷贝群组时有时只给 PDF、不给 PNG
     if raw[:4] == b"%PDF":
-        try:
-            from AppKit import NSImage
-        except ImportError as exc:
-            raise RuntimeError("无法把剪贴板 PDF 转成图片（缺少 AppKit）。") from exc
-        nsimg = NSImage.alloc().initWithData_(data)
-        if nsimg is None:
-            raise RuntimeError("剪贴板 PDF 无法解析。")
-        tiff = nsimg.TIFFRepresentation()
-        if tiff is None or tiff.length() < 32:
-            raise RuntimeError("PDF 转位图失败。")
-        im = Image.open(io.BytesIO(bytes(tiff)))
-        im.load()
-        return im.convert("RGB")
+        return _pdf_nsdata_to_pil(data)
 
     im = Image.open(io.BytesIO(raw))
     im.load()
     return im.convert("RGB")
+
+
+def _mostly_flat(im: Image.Image) -> bool:
+    """几乎整张一个颜色，多半是 PDF 没画上内容。"""
+    small = im.convert("RGB").resize((16, 16))
+    colors = small.getcolors(256) or []
+    if not colors:
+        return False
+    colors.sort(reverse=True)
+    return colors[0][0] >= 16 * 16 * 0.98
 
 
 def trim_frame_border(
@@ -915,7 +1000,7 @@ def trim_frame_border(
 
 
 def _clipboard_image_data():
-    """从剪贴板取出可用的图片 NSData，以及类型名；失败返回 (None, types)。"""
+    """从剪贴板取出全部图片数据。群组常常同时有一张小 PNG 和一份 PDF。"""
     try:
         from AppKit import NSPasteboardTypePNG, NSPasteboardTypeTIFF
     except ImportError as exc:
@@ -933,20 +1018,47 @@ def _clipboard_image_data():
         "public.pdf",
         "com.adobe.pdf",
     ]
+    found = []
+    seen: set[tuple] = set()
     for typ in candidates:
         data = pb.dataForType_(typ)
-        if data is not None and data.length() >= 32:
-            return data, typ, types
-    return None, None, types
+        if data is None or data.length() < 32:
+            continue
+        marker = (data.length(), bytes(data)[:16])
+        if marker in seen:
+            continue
+        seen.add(marker)
+        found.append(data)
+    return found, types
+
+
+def choose_largest_image(images: list[Image.Image]) -> Image.Image:
+    """单张原图通常比群组的小预览大。有内容的图里，留像素更多的那张。"""
+    usable = [im for im in images if im is not None]
+    if not usable:
+        raise RuntimeError("剪贴板里没有图片。")
+    detailed = [im for im in usable if not _mostly_flat(im)]
+    pool = detailed or usable
+
+    def area(im: Image.Image) -> int:
+        return im.size[0] * im.size[1]
+
+    return max(pool, key=area)
 
 
 def _save_clipboard_png(dest: Path) -> tuple[int, int]:
     """把剪贴板里的位图/PDF 存成 PNG（并去掉外框），返回宽高。"""
-    data, _typ, types = _clipboard_image_data()
-    if data is None:
+    found, types = _clipboard_image_data()
+    images: list[Image.Image] = []
+    for data in found:
+        try:
+            images.append(_nsdata_to_pil(data))
+        except Exception:
+            continue
+    if not images:
         raise RuntimeError(f"剪贴板里没有图片（types={types}）。")
 
-    im = _nsdata_to_pil(data)
+    im = choose_largest_image(images)
     out = trim_frame_border(im)
     out.save(dest, format="PNG", optimize=True)
     return out.size
@@ -1095,13 +1207,242 @@ end tell
     )
 
 
+@dataclass
+class GroupPiece:
+    """组里的一张原图，坐标相对组的左上角，单位是幻灯片上的点。"""
+
+    x: float
+    y: float
+    w: float
+    h: float
+    image: Image.Image
+
+
+_GROUP_MAX_LONG = 8192
+
+
+def render_group_canvas(
+    group_w: float,
+    group_h: float,
+    pieces: list[GroupPiece],
+) -> Image.Image:
+    """按每张原图的像素来拼组，不再用屏幕上的小预览。"""
+    if group_w <= 1 or group_h <= 1 or not pieces:
+        raise ValueError("组里没有可拼的原图")
+    scale = 1.0
+    for piece in pieces:
+        if piece.w > 1 and piece.image.size[0] > 0:
+            scale = max(scale, piece.image.size[0] / piece.w)
+    canvas_w = max(1, int(round(group_w * scale)))
+    canvas_h = max(1, int(round(group_h * scale)))
+    long_side = max(canvas_w, canvas_h)
+    if long_side > _GROUP_MAX_LONG:
+        shrink = _GROUP_MAX_LONG / long_side
+        scale *= shrink
+        canvas_w = max(1, int(round(group_w * scale)))
+        canvas_h = max(1, int(round(group_h * scale)))
+    canvas = Image.new("RGBA", (canvas_w, canvas_h), (255, 255, 255, 255))
+    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+    for piece in pieces:
+        tw = max(1, int(round(piece.w * scale)))
+        th = max(1, int(round(piece.h * scale)))
+        resized = piece.image.convert("RGBA").resize((tw, th), resample)
+        left = int(round(piece.x * scale))
+        top = int(round(piece.y * scale))
+        canvas.alpha_composite(resized, (left, top))
+    return canvas.convert("RGB")
+
+
+def _load_original_by_filename(zf, by_stem: dict, filename: str) -> Image.Image:
+    from extract_from_keynote_zip import pick_candidate
+
+    stem = Path(filename).stem
+    ext = Path(filename).suffix.lstrip(".").lower()
+    best = pick_candidate(by_stem.get(stem, []), ext, set())
+    if best is None:
+        raise FileNotFoundError(f"在分镜文件里找不到原图：{filename}")
+    im = Image.open(io.BytesIO(zf.read(best[1])))
+    im.load()
+    return im
+
+
+def _query_group_pieces_text(page_num: int, group_index: int) -> str:
+    return _run_osascript(
+        f'''
+tell application "Keynote"
+	set theDoc to front document
+	set g to group {group_index} of slide {page_num} of theDoc
+	set gp to position of g
+	set gx to item 1 of gp as number
+	set gy to item 2 of gp as number
+	set outText to (width of g as text) & tab & (height of g as text)
+	set n to count of images of g
+	repeat with i from 1 to n
+		set img to image i of g
+		set p to position of img
+		set rx to (item 1 of p as number) - gx
+		set ry to (item 2 of p as number) - gy
+		try
+			set fn to file name of img as text
+		on error
+			set fn to ""
+		end try
+		set outText to outText & linefeed & (rx as text) & tab & (ry as text) & tab & (width of img as text) & tab & (height of img as text) & tab & fn
+	end repeat
+	return outText
+end tell
+'''
+    )
+
+
+def composite_group_from_originals(
+    key_path: Path,
+    page_num: int,
+    group_index: int,
+) -> Image.Image:
+    """用组内每张图在 .key 里的原图，按它们在组里的位置拼成一张大图。"""
+    import zipfile
+    from extract_from_keynote_zip import build_stem_index
+
+    raw = _query_group_pieces_text(page_num, group_index)
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError("没有读到组里的图片")
+    head = lines[0].split("\t")
+    group_w, group_h = float(head[0]), float(head[1])
+    specs: list[tuple[float, float, float, float, str]] = []
+    for ln in lines[1:]:
+        parts = ln.split("\t")
+        if len(parts) < 5 or not parts[4].strip():
+            continue
+        specs.append(
+            (float(parts[0]), float(parts[1]), float(parts[2]), float(parts[3]), parts[4].strip())
+        )
+    if not specs:
+        raise RuntimeError("组里没有带原文件名的图片")
+    with zipfile.ZipFile(key_path) as zf:
+        by_stem = build_stem_index(zf)
+        pieces = [
+            GroupPiece(x, y, w, h, _load_original_by_filename(zf, by_stem, name))
+            for x, y, w, h, name in specs
+        ]
+    return render_group_canvas(group_w, group_h, pieces)
+
+
+# 组在幻灯片上往往只有大约 200 点，直接拷贝只有几百像素。
+# 3K 太大，拷贝前把长边放大到 2K，拷完再缩回去。
+_GROUP_COPY_LONG = 2000.0
+
+
+def scaled_group_size(
+    width: float,
+    height: float,
+    target_long: float = _GROUP_COPY_LONG,
+) -> tuple[float, float]:
+    """按比例把组的长边放到 target_long。已经不小于这个尺寸就不动。"""
+    width = float(width)
+    height = float(height)
+    long_side = max(width, height, 1.0)
+    if long_side >= target_long:
+        return width, height
+    factor = target_long / long_side
+    return width * factor, height * factor
+
+
+def _read_group_geometry(page_num: int, group_index: int) -> tuple[float, float, float, float]:
+    raw = _run_osascript(
+        f'''
+tell application "Keynote"
+	set g to group {group_index} of slide {page_num} of front document
+	set p to position of g
+	return (width of g as number as text) & tab & (height of g as number as text) & tab & (item 1 of p as number as text) & tab & (item 2 of p as number as text)
+end tell
+'''
+    )
+    width, height, x, y = (float(part) for part in raw.split("\t"))
+    return width, height, x, y
+
+
+def _write_group_geometry(
+    page_num: int,
+    group_index: int,
+    width: float,
+    height: float,
+    x: float,
+    y: float,
+) -> None:
+    _run_osascript(
+        f'''
+tell application "Keynote"
+	set theDoc to front document
+	set current slide of theDoc to slide {page_num} of theDoc
+	set g to group {group_index} of slide {page_num} of theDoc
+	set width of g to {width}
+	set height of g to {height}
+	set position of g to {{{x}, {y}}}
+end tell
+'''
+    )
+
+
+def _fit_long_side(im: Image.Image, target_long: float = _GROUP_COPY_LONG) -> Image.Image:
+    """拷贝结果若超过 2K，再缩回长边 2K。"""
+    width, height = im.size
+    long_side = max(width, height)
+    if long_side <= target_long * 1.05:
+        return im
+    factor = target_long / long_side
+    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+    return im.resize(
+        (max(1, int(round(width * factor))), max(1, int(round(height * factor)))),
+        resample,
+    )
+
+
+def _copy_scaled_group(ref: KeynoteImageRef, dest: Path) -> tuple[int, int]:
+    """把组拉到长边 2K，拷贝到剪贴板，然后立刻缩回原尺寸。"""
+    width, height, x, y = _read_group_geometry(ref.page_num, ref.image_index)
+    new_w, new_h = scaled_group_size(width, height)
+    try:
+        _write_group_geometry(ref.page_num, ref.image_index, new_w, new_h, x, y)
+        time.sleep(0.35)
+        pb = _pasteboard()
+        before = pb.changeCount()
+        _select_keynote_image(ref)
+        time.sleep(0.15)
+        _menu_copy_in_keynote()
+        if not _wait_pasteboard_change(before, timeout_s=4):
+            time.sleep(0.4)
+        found, types = _clipboard_image_data()
+        images: list[Image.Image] = []
+        for data in found:
+            try:
+                images.append(_nsdata_to_pil(data))
+            except Exception:
+                continue
+        if not images:
+            raise RuntimeError(f"剪贴板里没有图片（types={types}）。")
+        im = _fit_long_side(trim_frame_border(choose_largest_image(images)))
+        if max(im.size) < 1000:
+            raise RuntimeError(f"组放大后拷贝仍然只有 {im.size[0]}x{im.size[1]}。")
+        im.save(dest, format="PNG", optimize=True)
+        return im.size
+    finally:
+        _write_group_geometry(ref.page_num, ref.image_index, width, height, x, y)
+
+
 def copy_ref_and_save_png(
     ref: KeynoteImageRef,
     dest: Path,
     *,
+    key_path: Path | None = None,
     retries: int = 5,
 ) -> tuple[int, int]:
-    """选中画稿 → 拷贝 → 等剪贴板就绪 → 存 PNG；失败自动重试。"""
+    """组先拉到 2K 再拷贝；单张图仍直接拷贝。"""
+    del key_path
+    if ref.kind == "group":
+        return _copy_scaled_group(ref, dest)
+
     last_err: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
@@ -1151,7 +1492,7 @@ def extract_cropped(key_path: Path, out_dir: Path, index_spec: str = "") -> int:
         dest = out_dir / f"{order_i}.png"
         kind_label = "群组" if ref.kind == "group" else "图片"
         try:
-            w, h = copy_ref_and_save_png(ref, dest)
+            w, h = copy_ref_and_save_png(ref, dest, key_path=key_path)
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(
                 f"第 {order_i} 张保存失败（页{ref.page_num}{kind_label}{ref.image_index}）：{exc}"
